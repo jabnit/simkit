@@ -11,6 +11,7 @@ play SimKit_InstallButtons.java again to take it off the toolbar.
   SimKit_Names.java            Names
   SimKit_StandardReports.java  Reports (standard reports; reports per object)
   SimKit_MeshStudy.java        Mesh study
+  SimKit_HeatMap.java          Heat map
   SimKit_CaseTracker.java      Tracker
   SimKit_Calculators.java      Calculators
 

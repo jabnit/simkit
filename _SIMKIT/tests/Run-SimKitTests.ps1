@@ -34,6 +34,10 @@
   Also runs the solver up to the stopping criteria of the copy. Use a small case or a sim with few steps.
 .PARAMETER Interactive
   At the end, opens STAR-CCM+ on the test case with the SimKit menu, for the GUI part of TESTING.txt.
+.PARAMETER HeatSim
+  Solved heat map case (R002_heat.sim of an earlier run). It is copied and the step 09b is skipped.
+.PARAMETER Only
+  Regular expression on the step names, e.g. "heat". The other steps are skipped, except the build of the test sim.
 .PARAMETER KitSource
   The _SIMKIT folder to test. Default is the parent folder of this script.
 
@@ -49,6 +53,8 @@ param(
   [int]$Np = 1,
   [switch]$RunSolver,
   [switch]$Interactive,
+  [string]$Only = "",
+  [string]$HeatSim = "",
   [string]$KitSource = ""
 )
 
@@ -72,6 +78,7 @@ function Log([string]$msg) {
 }
 
 function Invoke-Star([string]$name, [string[]]$starArgs, [string]$action) {
+  if ($Only -and $name -ne "01_build_testsim" -and $name -notmatch $Only) { return "skip" }
   $log = Join-Path $results ("{0}.log" -f $name)
   $env:SIMKIT_ACTION = $action
   Log ("--- {0}: starccm+ {1}   (SIMKIT_ACTION='{2}')" -f $name, ($starArgs -join " "), $action)
@@ -187,7 +194,9 @@ function Log-Buttons([string]$when) {
 }
 # An open STAR-CCM+ window reads these settings, and its buttons would change while the steps run. The steps
 # are skipped in that case.
-if (Get-Process starccmw -ErrorAction SilentlyContinue) {
+if ($Only -and "08b_buttons_install 08c_buttons_remove" -notmatch $Only) {
+  $rc["buttons"] = "skip"; $rc["buttonsrm"] = "skip"
+} elseif (Get-Process starccmw -ErrorAction SilentlyContinue) {
   Log "    08b / 08c skipped: a STAR-CCM+ window is open (these steps write the user's toolbar settings)"
   $rc["buttons"] = "skip"; $rc["buttonsrm"] = "skip"
 } else {
@@ -221,6 +230,20 @@ try {
 if ($RunSolver) {
   $rc["run"]    = Invoke-Star "09_SimKit_run" ($common + @("-batch", ("run," + (Join-Path $kit "SimKit.java")), "-batch-report", (& $q $caseSim))) ""
 }
+# Heat map: run R002_heat with a solved conjugate heat transfer case.
+$heatDir = Join-Path $case "R002_heat"
+New-Item -ItemType Directory -Force -Path $heatDir | Out-Null
+$heatSimFile = Join-Path $heatDir "R002_heat.sim"
+@("run=R002", "name=heat", "comment=", "based_on=", "created=$now", "created_by=$env:USERNAME", "file=R002_heat/R002_heat.sim") |
+  Set-Content -Path (Join-Path $heatDir "run.txt") -Encoding ASCII
+$env:SIMKIT_TESTSIM = $heatSimFile
+$env:SIMKIT_TESTCASE = "heat"
+if ($HeatSim) { Copy-Item -Path $HeatSim -Destination $heatSimFile -Force; $rc["heatsim"] = "skip" }
+else { $rc["heatsim"] = Invoke-Star "09b_build_heatsim" ($common + @("-new", "-batch", (& $q (Join-Path $kit "tests\BuildSimKitTestSim.java")))) "" }
+$env:SIMKIT_TESTSIM = ""
+$env:SIMKIT_TESTCASE = ""
+$rc["heatmap"]  = Invoke-Star "09c_SimKit_heatmap"       ($common + @("-batch", (& $q (Join-Path $kit "SimKit.java")), (& $q $heatSimFile))) "heatmap"
+
 $rc["saverun"]  = Invoke-Star "10b_SimKit_saverun"       ($common + @("-batch", (& $q (Join-Path $kit "SimKit.java")), (& $q $caseSim))) "saverun"
 $rc["tracker"]  = Invoke-Star "11_SimKit_tracker"        ($common + @("-batch", (& $q (Join-Path $kit "SimKit.java")), (& $q $caseSim))) "tracker"
 $rc["opensim"]  = Invoke-Star "11b_SimKit_opensim"       ($common + @("-batch", (& $q (Join-Path $kit "SimKit.java")), (& $q $caseSim))) "opensim"

@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Heat map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Drawing on the left, heat balance sheet on the right. One paper colour, ink lines, colour only for the type of heat flow
+   and the temperature. Arial and Liberation Sans have the same widths, so the texts fit alike on Windows and Linux. */
+:root{
+  --paper:#ffffff; --bar:#f1f2f3; --ink:#1b1d1f; --ink2:#5b6064; --line:#d5d8da; --line2:#8d9397; --link:#1a4f96; --on:#e3ecf8; --onlink:#ffffff; --bad:#b3200f;
+  --src:#b8321f; --air:#1f8a70; --conv:#2a64b5; --rad:#c27a10; --cond:#5f666b; --imp:#8a4a86;
+  --cold:#d3e3f3; --mid:#f4f3ef; --hot:#f6c5b8;
+  --font:Arial,"Liberation Sans",Helvetica,sans-serif; --math:"Times New Roman","Liberation Serif",Times,serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --paper:#1b1d1f; --bar:#25282a; --ink:#e6e7e8; --ink2:#a3a9ad; --line:#3a3e41; --line2:#7a8186; --link:#8db8ee; --on:#263c57; --onlink:#14202e; --bad:#ff8f7d;
+  --src:#e0604c; --air:#3aa588; --conv:#5b93dd; --rad:#c98a2e; --cond:#9aa2a7; --imp:#b576b0;
+  --cold:#203a54; --mid:#2c2e30; --hot:#64291c; color-scheme:dark;}}
+:root[data-theme="dark"]{
+  --paper:#1b1d1f; --bar:#25282a; --ink:#e6e7e8; --ink2:#a3a9ad; --line:#3a3e41; --line2:#7a8186; --link:#8db8ee; --on:#263c57; --onlink:#14202e; --bad:#ff8f7d;
+  --src:#e0604c; --air:#3aa588; --conv:#5b93dd; --rad:#c98a2e; --cond:#9aa2a7; --imp:#b576b0;
+  --cold:#203a54; --mid:#2c2e30; --hot:#64291c; color-scheme:dark;}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.4 var(--font);font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--link);outline-offset:1px}
+.app{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 28px;padding:10px 18px;border-bottom:1px solid var(--line2)}
+h1{font-size:17px;margin:0;line-height:1.2}
+.tag{color:var(--ink2);font-size:12px}
+.seg{display:flex;background:var(--bar);border:1px solid var(--line2);border-radius:6px;padding:2px}
+.seg button{border:0;background:none;padding:5px 16px;border-radius:4px;cursor:pointer;color:var(--ink2)}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-pressed="true"]{background:var(--paper);color:var(--ink);font-weight:bold;box-shadow:0 0 0 1px var(--line2)}
+.sp{flex:1}
+.hb{display:flex;gap:8px}
+.btn{border:1px solid var(--line2);background:var(--paper);border-radius:5px;padding:5px 12px;cursor:pointer}
+.btn:hover{background:var(--bar)}.btn:disabled{opacity:.45;cursor:default}
+.btn[aria-pressed="true"]{background:var(--on);border-color:var(--link);box-shadow:inset 0 0 0 1px var(--link)}
+.btn.pri{background:var(--link);border-color:var(--link);color:var(--onlink)}.btn.pri:hover{filter:brightness(1.12)}
+.flow{display:inline-flex;align-items:center;gap:7px;padding:4px 11px 4px 9px}.flow[aria-pressed="true"]{background:var(--paper);border-color:var(--line2);box-shadow:none}
+.flow[aria-pressed="false"]{background:none;border-style:dashed;color:var(--ink2);text-decoration:line-through}.flow[aria-pressed="false"] svg{opacity:.3}.flow[hidden]{display:none}
+.lnk{border:0;background:none;padding:0;color:var(--link);cursor:pointer;text-decoration:underline;text-align:left}
+main{display:grid;grid-template-columns:minmax(0,1fr) clamp(372px,31vw,470px);min-height:0}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0;min-width:0}
+.tools,.foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 18px;background:var(--bar)}
+.foot label{margin-left:10px}.foot input[type=range]{width:120px;accent-color:var(--link)}
+.tools{border-bottom:1px solid var(--line)}.foot{border-top:1px solid var(--line)}
+.tools label,.foot label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.foot input[type=checkbox]{margin:0;accent-color:var(--link)}
+.foot input[type=number]{width:66px;border:1px solid var(--line2);border-radius:5px;background:var(--paper);padding:4px 6px;text-align:right}
+.zoom{display:flex;gap:4px;margin-left:auto}
+.tools .gl{margin:0 4px 0 12px}
+.regs{position:fixed;z-index:8;overflow:auto;max-width:calc(100vw - 16px);background:var(--paper);border:1px solid var(--line2);border-radius:6px;padding:8px 12px 10px;box-shadow:0 4px 12px rgba(0,0,0,.14)}
+.regs[hidden]{display:none}.regs table{width:auto}.regs th{font-weight:bold;border-bottom:1px solid var(--ink);padding:3px 10px 5px}
+.regs td{padding:4px 10px;border-bottom:1px solid var(--line)}.regs td+td,.regs th+th{text-align:center}.regs .cut td{border-bottom-color:var(--ink)}
+.regs td:first-child,.regs th:first-child{padding-left:2px}.regs input{margin:0;accent-color:var(--link);width:15px;height:15px}
+.opts{width:330px;padding:12px 14px 14px}.opts h4{font-size:13px;margin:14px 0 6px}.opts h4:first-child{margin-top:0}
+.opts label{display:flex;align-items:center;gap:7px;padding:3px 0;cursor:pointer}.opts input[type=checkbox]{margin:0;accent-color:var(--link);width:15px;height:15px}
+.opts input[type=range]{flex:1;min-width:0;accent-color:var(--link)}.opts input[type=number]{width:70px;border:1px solid var(--line2);border-radius:5px;background:var(--paper);padding:4px 6px;text-align:right}
+.opts .row{display:flex;flex-wrap:wrap;gap:6px}.tools .seg button{padding:4px 12px}.sg{display:inline-flex;align-items:center;gap:7px;margin-right:8px}.sg .sl{color:var(--ink2)}
+.lv{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px;margin-top:10px}.lv .seg button{padding:3px 10px}
+.scale{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.scale i{width:90px;height:11px;border:1px solid var(--line2);background:linear-gradient(90deg,var(--cold),var(--mid),var(--hot))}
+.draw{min-height:0;overflow:auto;padding:4px 12px}
+.draw>svg{display:block;user-select:none;width:100%;height:100%;min-height:380px;cursor:grab}
+.draw>svg.moving,.draw>svg.moving *{cursor:grabbing}.draw>svg.frame{cursor:crosshair}
+aside{border-left:1px solid var(--line2);overflow:auto;padding:14px 18px 28px}
+aside h2{font-size:15px;margin:0;line-height:1.3;overflow-wrap:anywhere}
+aside h3{font-size:13px;margin:20px 0 4px}
+aside p{margin:4px 0 0}
+.dim{color:var(--ink2)}.bad{color:var(--bad)}
+.hd2{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.ren{font:bold 15px/1.3 var(--font);width:100%;border:1px solid var(--line2);border-radius:2px;background:var(--paper);padding:2px 5px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:3px 0;vertical-align:top;font-weight:normal}
+.v{text-align:right;white-space:nowrap;padding-left:12px}
+/* Tables of the panel: one header line, texts on the left, numbers on the right, units in the header or in their own column. */
+.gt{margin-top:2px;font-size:12.5px}.gt thead th{font-weight:normal;font-size:11.5px;color:var(--ink2);border-bottom:1px solid var(--ink);padding:3px 10px 3px 0;vertical-align:bottom}
+.gt td{padding:4px 10px 4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.gt .v{padding-left:0;overflow-wrap:normal}.gt tr>:last-child{padding-right:2px}
+.gt .sec th{font-weight:bold;padding:9px 0 3px;border-bottom:1px solid var(--line)}.gt tbody .tot td{font-weight:bold;border-top:1px solid var(--ink);border-bottom:0}
+.gt .ty{white-space:nowrap}.gt .eqs{white-space:nowrap}.gt .eqs,.gt td:first-child.eqs{font-size:15px;line-height:1.1}.gt .un{white-space:nowrap}
+.gt.pr td:first-child{color:var(--ink2)}.gt.src td{font-size:11.5px}aside h3+.eq{margin-top:2px}.gt .nw{white-space:nowrap}
+.gt.fl{table-layout:fixed}.gt.fl th:nth-last-child(1){width:44px}.gt.fl th:nth-last-child(2){width:84px}.gt.fl th:nth-child(2):nth-last-child(3){width:132px}
+.keys{display:inline-flex;flex-wrap:wrap;gap:4px 16px;margin-left:10px}.keys span{display:inline-flex;align-items:center;gap:6px}
+.kd{margin:-4px 5px -4px 0;vertical-align:middle}
+.key{display:inline-block;width:14px;height:3px;margin-right:7px;vertical-align:middle;background:currentColor}
+tr[tabindex]{cursor:pointer}tr[tabindex]:hover td{background:var(--bar)}tr.on td{background:var(--bar)}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}
+.nav{display:flex;align-items:baseline;gap:14px;margin-bottom:12px}
+.eq{font:17px/1.65 var(--math);margin:4px 0 0 14px;overflow-x:auto}
+.eq b{font-weight:bold}.eqs{font-family:var(--math);font-size:15px}
+.sy{white-space:nowrap}.eq sub,.eqs sub,.eq sup,.v sup{font-size:.72em;line-height:0}
+.in{font-size:1.3em;vertical-align:-.12em}
+.fr{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;line-height:1.2;margin:1px 3px}.fr>span:first-child{border-bottom:1px solid currentColor;padding:0 4px 1px}.fr>span:last-child{padding:1px 4px 0}
+details{margin-top:2px}summary{cursor:pointer;color:var(--link)}details{margin-top:12px}
+.mw{position:relative}
+.menu{position:absolute;right:0;top:calc(100% + 2px);width:210px;background:var(--paper);border:1px solid var(--line2);border-radius:6px;padding:4px;z-index:8;box-shadow:0 4px 12px rgba(0,0,0,.14)}
+.menu[hidden]{display:none}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;border-radius:4px;padding:7px 10px;cursor:pointer}
+.menu button:hover{background:var(--bar)}
+.toast{position:fixed;right:18px;bottom:54px;background:var(--paper);border:1px solid var(--ink);padding:6px 12px;z-index:10;max-width:calc(100vw - 32px)}
+.toast:empty{display:none}
+.tip{position:fixed;pointer-events:none;background:var(--paper);border:1px solid var(--ink);padding:5px 9px;max-width:300px;z-index:9}
+.tip[hidden]{display:none}.tip .eqs{display:block}
+.edit{position:fixed;z-index:7;font:bold 13px var(--font);border:2px solid var(--link);border-radius:0;background:var(--paper);padding:0 6px}
+svg text{font-family:var(--font);fill:var(--ink)}
+.t1{font-size:13px;font-weight:bold}.region .t1{font-size:14px}.bnd .t1,.radx .t1,.sk .card:not(.region) .t1{font-weight:normal}.t2{font-size:12px}.t3{font-size:12px;fill:var(--ink2)!important}
+.card{cursor:pointer;touch-action:none}.card:focus{outline:none}
+/* Region: filled box with a thick outline. Boundary: hollow tag with a symbol. Radiation exchange: dashed outline. */
+.bx{stroke:var(--ink);stroke-width:2.4}
+.bnd .bx{fill:none;stroke:var(--line2);stroke-width:1.4}.bnd .bk{fill:var(--paper);stroke:var(--line2);stroke-width:1.4}.bnd .ic{fill:none;stroke:var(--ink);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.radx .bx{fill:var(--paper);stroke:var(--rad);stroke-width:1.5;stroke-dasharray:5 3}
+.card.dot .bx{fill:var(--ink);stroke:var(--ink);stroke-width:1}.card.dot.sel .bx,.card.dot:focus-visible .bx{stroke:var(--link);stroke-width:4}
+.card:hover .bx{stroke:var(--link)}
+.card.sel .bx,.card:focus-visible .bx{stroke:var(--link);stroke-width:3.6}
+.edge,.lb{cursor:pointer}
+.edge:focus{outline:none}
+.edge .hit{stroke:transparent;fill:none;stroke-width:16;pointer-events:stroke}
+.lb rect{fill:var(--paper)}.lb text{font-size:12px}
+.lb.bad text{fill:var(--bad);font-weight:bold}
+.hs .dk{fill:var(--src);stroke:var(--src);stroke-width:2}.hs .co{fill:none;stroke:#ffffff;stroke-width:1.9;stroke-linejoin:round;stroke-linecap:round}
+.hs.neg .dk{fill:var(--paper)}.hs.neg .co{stroke:var(--src)}.hs text{fill:var(--src);font-size:13px;font-weight:bold}.hs .bg{fill:var(--paper)}.hs:hover text{text-decoration:underline}
+.rg0{stroke:var(--line2);stroke-width:1.2;fill-opacity:.45}.axs line{stroke:var(--ink2);stroke-width:1.4}.axs text{fill:var(--ink2);font-size:12px}
+.pm{cursor:pointer}.pm circle{fill:var(--paper);stroke:var(--link);stroke-width:1.5}.pm path{stroke:var(--link);stroke-width:1.8;fill:none}.pm:hover circle{fill:var(--on)}
+.focus .edge:not(.on){opacity:.18}.focus .lb:not(.on){opacity:0;pointer-events:none}
+.sk .edge path.f{opacity:.5}.sk .edge.on path.f{opacity:.8}
+.sk text{paint-order:stroke;stroke:var(--paper);stroke-width:4px;stroke-linejoin:round}
+.sk rect.nb{stroke:var(--ink);stroke-width:1.4;fill:var(--paper)}.sk .region rect.nb{fill:var(--ink)}.sk .radx rect.nb{stroke:var(--rad);stroke-dasharray:4 2}.sk .stub rect.nb{stroke:none}
+.sk .card.sel rect.nb{stroke:var(--link);stroke-width:3}
+.mq{fill:none;stroke:var(--ink);stroke-dasharray:4 3}
+.tw{padding:8px 6px 20px}.tw table{min-width:680px}
+.tw th{font-weight:bold;border-bottom:1px solid var(--ink);position:sticky;top:0;background:var(--paper)}
+.tw th,.tw td{padding:5px 14px 5px 0}.tw td{border-bottom:1px solid var(--line)}
+@media (max-width:920px){
+  html,body{height:auto}.app{display:block}main{display:block}
+  aside{border-left:0;border-top:1px solid var(--line2)}
+  .draw>svg{height:500px}.scale{margin-left:0}
+}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div><h1 id="title"></h1><div class="tag" id="sub"></div></div>
+  <div class="seg" role="group" aria-label="View">
+    <button id="v-map" type="button">Map</button><button id="v-sankey" type="button">Sankey</button><button id="v-table" type="button">Table</button>
+  </div>
+  <div class="sp"></div>
+  <div class="hb"><button class="btn" id="undo" type="button">Undo</button>
+  <div class="mw"><button class="btn pri" id="exp" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu">Export</button>
+    <div class="menu" id="menu" hidden>
+      <button type="button" data-x="map">Map, PNG</button>
+      <button type="button" data-x="sankey">Sankey, PNG</button>
+      <button type="button" data-x="flows">Heat flows, CSV</button>
+      <button type="button" data-x="balance">Heat balances, CSV</button>
+      <button type="button" data-x="calc">Formulas and inputs, CSV</button>
+    </div></div></div>
+</header>
+<main>
+  <section class="stage" aria-label="Heat flows">
+    <div class="tools" id="tools"></div>
+    <div class="draw" id="draw"></div>
+    <div class="foot" id="foot"></div>
+  </section>
+  <aside id="side" aria-label="Heat balance"></aside>
+</main>
+</div>
+<div class="regs" id="regs" hidden></div>
+<div class="regs opts" id="opts" role="dialog" aria-label="Options" hidden></div>
+<div class="tip" id="tip" hidden></div>
+<div class="toast" id="toast" role="status"></div>
+<script type="application/json" id="data">{"title": "Avionics bay", "sub": "Example data, steady state", "file": "example", "tref": 20, "transient": false, "notes": [], "nodes": [{"id": "A", "t": "Unit A", "s": "Solid", "T": 61, "gen": 800, "kind": "region", "solid": true, "calc": {"d": "vint(q_src)", "x": "Q_src", "v": {"Q_src": {"n": "Heat source in the volume", "u": "W", "v": 800, "r": "Volume Integral", "f": "User Energy Source", "o": "Unit A"}, "V": {"n": "Volume", "u": "m\u00b3", "v": 0.008, "r": "Volume Integral", "f": "1", "o": "Unit A"}}, "i": [{"x": "Q_src/V", "n": "Heat per volume", "u": "W/m\u00b3"}]}}, {"id": "C", "t": "Unit C", "s": "Solid", "T": 72, "gen": 200, "kind": "region", "solid": true, "calc": {"d": "vint(q_src)", "x": "Q_src", "v": {"Q_src": {"n": "Heat source in the volume", "u": "W", "v": 200, "r": "Volume Integral", "f": "User Energy Source", "o": "Unit C"}, "V": {"n": "Volume", "u": "m\u00b3", "v": 0.008, "r": "Volume Integral", "f": "1", "o": "Unit C"}}, "i": [{"x": "Q_src/V", "n": "Heat per volume", "u": "W/m\u00b3"}]}}, {"id": "rack", "t": "Rack", "s": "Solid", "T": 41, "kind": "region", "solid": true}, {"id": "skin", "t": "Skin", "s": "Solid", "T": 12, "kind": "region", "solid": true}, {"id": "bay", "t": "Bay air", "s": "Fluid", "T": 35, "kind": "region"}, {"id": "brad", "t": "Radiation in Bay air", "s": "Surface to surface", "kind": "rad"}, {"id": "vent", "t": "Vent supply", "T": 25, "m": 0.1, "kind": "bc", "reg": "bay", "opt": "Mass flow inlet", "as": "flow", "s": "0.1 kg/s"}, {"id": "exh", "t": "Vent outlet", "T": 35, "m": -0.1, "kind": "bc", "reg": "bay", "opt": "Pressure outlet", "as": "flow", "s": "0.1 kg/s"}, {"id": "Bin", "t": "Unit B, air in", "T": 35, "m": -0.02, "kind": "bc", "reg": "bay", "opt": "Mass flow inlet, flow going out", "as": "flow", "s": "0.02 kg/s"}, {"id": "Bout", "t": "Unit B, air out", "T": 50, "m": 0.02, "kind": "bc", "reg": "bay", "opt": "Mass flow inlet", "as": "flow", "s": "0.02 kg/s"}, {"id": "Bw", "t": "Unit B, casing", "T": 54, "kind": "bc", "reg": "bay", "opt": "Fixed heat input", "s": "Wall"}, {"id": "door", "t": "Bay door", "T": 37, "kind": "wall", "reg": "bay", "opt": "Insulated", "s": "Wall"}, {"id": "out/ambient", "t": "Skin, ambient", "s": "h = 25 W/m\u00b2K", "T": -20, "kind": "bc", "reg": "skin", "opt": "Convection and radiation to the outside", "as": "outside"}, {"id": "out/surroundings", "t": "Skin, surroundings", "s": "Radiation", "T": -30, "kind": "bc", "reg": "skin", "opt": "Convection and radiation to the outside", "as": "outside"}, {"id": "floor", "t": "Cabin floor", "T": 22, "kind": "bc", "reg": "rack", "opt": "Fixed temperature", "s": "Fixed"}], "flows": [["vent", "bay", "air", 500, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": -29815.0, "r": "Heat Transfer", "o": "Vent supply / Bay air"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": -0.1, "r": "Mass Flow", "o": "Vent supply / Bay air"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 25, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Vent supply / Bay air"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Vent supply / Bay air"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "c": [{"x": "mdot*c_p*(T - T_ref)", "n": "From the mass flow and mean temperature", "tol": 0.05}], "s": -1}], ["bay", "exh", "air", 1500, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air / Vent outlet"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air / Vent outlet"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air / Vent outlet"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air / Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "s": 1, "note": "h_0 is worked out on this boundary, so there is no second calculation."}], ["bay", "A", "air", 450, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 3088.35, "r": "Heat Transfer", "o": "Bay air > fan in [IF_A_fan_in]"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": 0.009, "r": "Mass Flow", "o": "Bay air > fan in [IF_A_fan_in]"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 70, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > fan in [IF_A_fan_in]"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > fan in [IF_A_fan_in]"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "c": [{"x": "mdot*c_p*(T - T_ref)", "n": "From the mass flow and mean temperature", "tol": 0.05}], "s": 1}], ["A", "bay", "air", 1100, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 14536.04167, "r": "Heat Transfer", "o": "Bay air > fan out [IF_A_fan_out]"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": 0.04583333333, "r": "Mass Flow", "o": "Bay air > fan out [IF_A_fan_out]"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 44, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > fan out [IF_A_fan_out]"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > fan out [IF_A_fan_out]"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "c": [{"x": "mdot*c_p*(T - T_ref)", "n": "From the mass flow and mean temperature", "tol": 0.05}], "s": 1}], ["bay", "Bin", "air", 300, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 6163.0, "r": "Heat Transfer", "o": "Bay air / Unit B, air in"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": 0.02, "r": "Mass Flow", "o": "Bay air / Unit B, air in"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air / Unit B, air in"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air / Unit B, air in"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "c": [{"x": "mdot*c_p*(T - T_ref)", "n": "From the mass flow and mean temperature", "tol": 0.05}], "s": 1}], ["Bout", "bay", "air", 600, {"x": "Q_tot - mdot*h_0", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": -6463.0, "r": "Heat Transfer", "o": "Unit B, air out / Bay air"}, "mdot": {"n": "Mass flow", "u": "kg/s", "v": -0.02, "r": "Mass Flow", "o": "Unit B, air out / Bay air"}, "h_0": {"n": "Enthalpy at 20 \u00b0C", "u": "J/kg", "v": 293150.0, "k": {"x": "Q_r/mdot_r - c_pr*(T_r - T_ref)", "v": {"Q_r": {"n": "Total heat flow", "u": "W", "v": 30815.0, "r": "Heat Transfer", "o": "Bay air > Vent outlet"}, "mdot_r": {"n": "Mass flow", "u": "kg/s", "v": 0.1, "r": "Mass Flow", "o": "Bay air > Vent outlet"}, "c_pr": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Bay air > Vent outlet"}, "T_r": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 35, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Bay air > Vent outlet"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}}}, "T": {"n": "Mean temperature of the flow", "u": "\u00b0C", "v": 50, "r": "Mass Flow Averaged", "f": "Temperature", "o": "Unit B, air out / Bay air"}, "c_p": {"n": "Mean specific heat", "u": "J/kg K", "v": 1000.0, "r": "Surface Average", "f": "Specific Heat", "o": "Unit B, air out / Bay air"}, "T_ref": {"n": "Reference temperature", "u": "\u00b0C", "v": 20, "r": "Set when the map was made"}}, "c": [{"x": "mdot*c_p*(T - T_ref)", "n": "From the mass flow and mean temperature", "tol": 0.05}], "s": -1}], ["A", "bay", "conv", 70, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -70.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_unit_A]"}, "Q_2": {"n": "Total heat flow on the side of Unit A", "u": "W", "v": 100.04, "r": "Heat Transfer", "o": "Unit A > wall [IF_unit_A]"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -30.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_unit_A]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.45, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_unit_A]"}, "T_w": {"n": "Mean wall temperature", "u": "\u00b0C", "v": 61, "r": "Surface Average", "f": "Temperature", "o": "Bay air > wall [IF_unit_A]"}, "T_f": {"n": "Mean temperature of Bay air", "u": "\u00b0C", "v": 35, "r": "Volume Average", "f": "Temperature", "o": "Bay air"}}, "c": [{"x": "-Q_2 - Q_rad", "n": "From the solid side, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}, {"x": "Q_cond/(A*(T_f - T_w))", "n": "h based on the mean temperatures", "u": "W/m\u00b2K"}], "s": -1}], ["A", "brad", "rad", 30, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -30.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_unit_A]"}, "Q_2": {"n": "Total heat flow on the side of Unit A", "u": "W", "v": 100.04, "r": "Heat Transfer", "o": "Unit A > wall [IF_unit_A]"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -70.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_unit_A]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.19, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_unit_A]"}}, "c": [{"x": "-Q_2 - Q_cond", "n": "From the solid side, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["A", "rack", "cond", 50, {"x": "Q_tot", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 50, "r": "Heat Transfer", "o": "Rack > mount [IF_mount_A]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.02, "r": "Surface Integral", "f": "1", "o": "Rack > mount [IF_mount_A]"}, "Q_2": {"n": "Total heat flow on the side of Rack", "u": "W", "v": -50.015, "r": "Heat Transfer", "o": "Unit A > mount [IF_mount_A]"}}, "c": [{"x": "-Q_2", "n": "From the other side of the interface", "tol": 0.02}], "i": [{"x": "Q_tot/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["Bw", "bay", "conv", 40, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -40.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Unit B, casing / Bay air"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -20.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Unit B, casing / Bay air"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.35, "r": "Surface Integral", "f": "1", "o": "Unit B, casing / Bay air"}, "Q_tot": {"n": "Total heat flow", "u": "W", "v": -60.024, "r": "Heat Transfer", "o": "Unit B, casing / Bay air"}}, "c": [{"x": "Q_tot - Q_rad", "n": "From the total, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["Bw", "brad", "rad", 20, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -20.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Unit B, casing / Bay air radiation"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -40.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Unit B, casing / Bay air radiation"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.18, "r": "Surface Integral", "f": "1", "o": "Unit B, casing / Bay air radiation"}, "Q_tot": {"n": "Total heat flow", "u": "W", "v": -60.024, "r": "Heat Transfer", "o": "Unit B, casing / Bay air radiation"}}, "c": [{"x": "Q_tot - Q_cond", "n": "From the total, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["Bw", "rack", "cond", 40, {"x": "Q_tot", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 40, "r": "Heat Transfer", "o": "Unit B, casing / Rack"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.02, "r": "Surface Integral", "f": "1", "o": "Unit B, casing / Rack"}, "Q_2": {"n": "Total heat flow on the side of Rack", "u": "W", "v": -40.012, "r": "Heat Transfer", "o": "Unit B, casing / Rack"}}, "c": [{"x": "-Q_2", "n": "From the other side of the interface", "tol": 0.02}], "i": [{"x": "Q_tot/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["C", "bay", "conv", 90, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -90.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_unit_C]"}, "Q_2": {"n": "Total heat flow on the side of Unit C", "u": "W", "v": 150.06, "r": "Heat Transfer", "o": "Unit C > wall [IF_unit_C]"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -60.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_unit_C]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.41, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_unit_C]"}, "T_w": {"n": "Mean wall temperature", "u": "\u00b0C", "v": 72, "r": "Surface Average", "f": "Temperature", "o": "Bay air > wall [IF_unit_C]"}, "T_f": {"n": "Mean temperature of Bay air", "u": "\u00b0C", "v": 35, "r": "Volume Average", "f": "Temperature", "o": "Bay air"}}, "c": [{"x": "-Q_2 - Q_rad", "n": "From the solid side, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}, {"x": "Q_cond/(A*(T_f - T_w))", "n": "h based on the mean temperatures", "u": "W/m\u00b2K"}], "s": -1}], ["C", "brad", "rad", 60, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -60.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_unit_C]"}, "Q_2": {"n": "Total heat flow on the side of Unit C", "u": "W", "v": 150.06, "r": "Heat Transfer", "o": "Unit C > wall [IF_unit_C]"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -90.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_unit_C]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.27, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_unit_C]"}}, "c": [{"x": "-Q_2 - Q_cond", "n": "From the solid side, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["C", "rack", "cond", 50, {"x": "Q_tot", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 50, "r": "Heat Transfer", "o": "Rack > mount [IF_mount_C]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.02, "r": "Surface Integral", "f": "1", "o": "Rack > mount [IF_mount_C]"}, "Q_2": {"n": "Total heat flow on the side of Rack", "u": "W", "v": -50.015, "r": "Heat Transfer", "o": "Unit C > mount [IF_mount_C]"}}, "c": [{"x": "-Q_2", "n": "From the other side of the interface", "tol": 0.02}], "i": [{"x": "Q_tot/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["rack", "bay", "conv", 60, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -60.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_rack]"}, "Q_2": {"n": "Total heat flow on the side of Rack", "u": "W", "v": 80.032, "r": "Heat Transfer", "o": "Rack > wall [IF_rack]"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -20.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_rack]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 1.67, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_rack]"}, "T_w": {"n": "Mean wall temperature", "u": "\u00b0C", "v": 41, "r": "Surface Average", "f": "Temperature", "o": "Bay air > wall [IF_rack]"}, "T_f": {"n": "Mean temperature of Bay air", "u": "\u00b0C", "v": 35, "r": "Volume Average", "f": "Temperature", "o": "Bay air"}}, "c": [{"x": "-Q_2 - Q_rad", "n": "From the solid side, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}, {"x": "Q_cond/(A*(T_f - T_w))", "n": "h based on the mean temperatures", "u": "W/m\u00b2K"}], "s": -1}], ["rack", "brad", "rad", 20, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": -20.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_rack]"}, "Q_2": {"n": "Total heat flow on the side of Rack", "u": "W", "v": 80.032, "r": "Heat Transfer", "o": "Rack > wall [IF_rack]"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -60.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_rack]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.56, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_rack]"}}, "c": [{"x": "-Q_2 - Q_cond", "n": "From the solid side, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["rack", "floor", "imp", 60, {"x": "Q_tot", "v": {"Q_tot": {"n": "Total heat flow", "u": "W", "v": 60, "r": "Heat Transfer", "o": "Rack / Cabin floor"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.02, "r": "Surface Integral", "f": "1", "o": "Rack / Cabin floor"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": 60.01, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Rack / Cabin floor"}}, "c": [{"x": "Q_cond", "n": "From the conduction at the wall", "tol": 0.02}], "i": [{"x": "Q_tot/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["bay", "skin", "conv", 220, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": 220.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_skin]"}, "Q_2": {"n": "Total heat flow on the side of Skin", "u": "W", "v": -340.136, "r": "Heat Transfer", "o": "Skin > wall [IF_skin]"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": 120.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_skin]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 1.52, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_skin]"}, "T_w": {"n": "Mean wall temperature", "u": "\u00b0C", "v": 12, "r": "Surface Average", "f": "Temperature", "o": "Bay air > wall [IF_skin]"}, "T_f": {"n": "Mean temperature of Bay air", "u": "\u00b0C", "v": 35, "r": "Volume Average", "f": "Temperature", "o": "Bay air"}}, "c": [{"x": "-Q_2 - Q_rad", "n": "From the solid side, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}, {"x": "Q_cond/(A*(T_f - T_w))", "n": "h based on the mean temperatures", "u": "W/m\u00b2K"}], "s": 1}], ["brad", "skin", "rad", 120, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": 120.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > wall [IF_skin]"}, "Q_2": {"n": "Total heat flow on the side of Skin", "u": "W", "v": -340.136, "r": "Heat Transfer", "o": "Skin > wall [IF_skin]"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": 220.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > wall [IF_skin]"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.94, "r": "Surface Integral", "f": "1", "o": "Bay air > wall [IF_skin]"}}, "c": [{"x": "-Q_2 - Q_cond", "n": "From the solid side, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["skin", "out/ambient", "conv", 240, {"d": "int(h*(T_w - T_amb))", "x": "Q_conv", "v": {"Q_conv": {"n": "Heat lost by convection outside", "u": "W", "v": 240, "r": "Surface Integral", "f": "h x (wall temperature - ambient temperature)", "o": "Skin > outer"}, "h": {"n": "Heat transfer coefficient outside", "u": "W/m\u00b2K", "v": 25.0, "r": "Surface Average", "f": "External Heat Transfer Coefficient", "o": "Skin > outer"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.3, "r": "Surface Integral", "f": "1", "o": "Skin > outer"}, "T_w": {"n": "Mean wall temperature", "u": "\u00b0C", "v": 12, "r": "Surface Average", "f": "Temperature", "o": "Skin > outer"}, "T_amb": {"n": "Ambient temperature", "u": "\u00b0C", "v": -20, "r": "Surface Average", "f": "Ambient Temperature", "o": "Skin > outer"}}, "c": [{"x": "h*A*(T_w - T_amb)", "n": "From the mean values", "tol": 0.02}], "i": [{"x": "Q_conv/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["skin", "out/surroundings", "rad", 100, {"d": "-int(q_ext)", "x": "-Q_ext", "v": {"Q_ext": {"n": "Radiation from the outside to the wall", "u": "W", "v": -100, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux on External Side", "o": "Skin > outer"}, "Q_tot": {"n": "Total heat flow", "u": "W", "v": 340.2, "r": "Heat Transfer", "o": "Skin > outer"}, "Q_conv": {"n": "Heat lost by convection outside", "u": "W", "v": 240, "r": "Surface Integral", "f": "h x (wall temperature - ambient temperature)", "o": "Skin > outer"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.3, "r": "Surface Integral", "f": "1", "o": "Skin > outer"}}, "c": [{"x": "Q_tot - Q_conv", "n": "From the total, less convection", "tol": 0.02}], "i": [{"x": "-Q_ext/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}], ["door", "bay", "conv", 10, {"d": "int(q_cond)", "x": "Q_cond", "v": {"Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -10.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > Bay door"}, "Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": 10.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > Bay door"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.6, "r": "Surface Integral", "f": "1", "o": "Bay air > Bay door"}, "Q_tot": {"n": "Total heat flow", "u": "W", "v": 0.004, "r": "Heat Transfer", "o": "Bay air > Bay door"}}, "c": [{"x": "Q_tot - Q_rad", "n": "From the total, less radiation", "tol": 0.02}], "i": [{"x": "Q_cond/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": -1}], ["brad", "door", "rad", 10, {"d": "int(q_rad)", "x": "Q_rad", "v": {"Q_rad": {"n": "Net radiation at the wall", "u": "W", "v": 10.0, "r": "Surface Integral", "f": "Boundary Radiation Heat Flux", "o": "Bay air > Bay door"}, "Q_cond": {"n": "Heat conducted at the wall", "u": "W", "v": -10.0, "r": "Surface Integral", "f": "Boundary Conduction Heat Flux", "o": "Bay air > Bay door"}, "A": {"n": "Area", "u": "m\u00b2", "v": 0.6, "r": "Surface Integral", "f": "1", "o": "Bay air > Bay door"}, "Q_tot": {"n": "Total heat flow", "u": "W", "v": 0.004, "r": "Heat Transfer", "o": "Bay air > Bay door"}}, "c": [{"x": "Q_tot - Q_cond", "n": "From the total, less convection", "tol": 0.02}], "i": [{"x": "Q_rad/A", "n": "Mean heat flux", "u": "W/m\u00b2"}], "s": 1}]], "pairs": [[13, 7, 3.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit C reaching Unit A", "u": "W", "v": 24.69, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_A], Boundary 2: Bay air:wall [IF_unit_C]"}, "Q_21": {"n": "Radiation from Unit A reaching Unit C", "u": "W", "v": 21.69, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_C], Boundary 2: Bay air:wall [IF_unit_A]"}}, "s": 1}], [13, 10, 2.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit C reaching Unit B, casing", "u": "W", "v": 10.37, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Unit B, casing / Bay air radiation, Boundary 2: Bay air:wall [IF_unit_C]"}, "Q_21": {"n": "Radiation from Unit B, casing reaching Unit C", "u": "W", "v": 8.37, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_C], Boundary 2: Unit B, casing / Bay air radiation"}}, "s": 1}], [13, 16, 6.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit C reaching Rack", "u": "W", "v": 19.13, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_rack], Boundary 2: Bay air:wall [IF_unit_C]"}, "Q_21": {"n": "Radiation from Rack reaching Unit C", "u": "W", "v": 13.13, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_C], Boundary 2: Bay air:wall [IF_rack]"}}, "s": 1}], [13, 23, 4.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit C reaching Bay door", "u": "W", "v": 11.49, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:Bay door, Boundary 2: Bay air:wall [IF_unit_C]"}, "Q_21": {"n": "Radiation from Bay door reaching Unit C", "u": "W", "v": 7.49, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_C], Boundary 2: Bay air:Bay door"}}, "s": 1}], [13, 19, 45.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit C reaching Skin", "u": "W", "v": 84.25, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_skin], Boundary 2: Bay air:wall [IF_unit_C]"}, "Q_21": {"n": "Radiation from Skin reaching Unit C", "u": "W", "v": 39.25, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_C], Boundary 2: Bay air:wall [IF_skin]"}}, "s": 1}], [7, 10, 1.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit A reaching Unit B, casing", "u": "W", "v": 12.32, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Unit B, casing / Bay air radiation, Boundary 2: Bay air:wall [IF_unit_A]"}, "Q_21": {"n": "Radiation from Unit B, casing reaching Unit A", "u": "W", "v": 11.32, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_A], Boundary 2: Unit B, casing / Bay air radiation"}}, "s": 1}], [7, 16, 4.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit A reaching Rack", "u": "W", "v": 18.28, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_rack], Boundary 2: Bay air:wall [IF_unit_A]"}, "Q_21": {"n": "Radiation from Rack reaching Unit A", "u": "W", "v": 14.28, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_A], Boundary 2: Bay air:wall [IF_rack]"}}, "s": 1}], [7, 23, 2.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit A reaching Bay door", "u": "W", "v": 7.76, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:Bay door, Boundary 2: Bay air:wall [IF_unit_A]"}, "Q_21": {"n": "Radiation from Bay door reaching Unit A", "u": "W", "v": 5.76, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_A], Boundary 2: Bay air:Bay door"}}, "s": 1}], [7, 19, 26.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit A reaching Skin", "u": "W", "v": 55.36, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_skin], Boundary 2: Bay air:wall [IF_unit_A]"}, "Q_21": {"n": "Radiation from Skin reaching Unit A", "u": "W", "v": 29.36, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_unit_A], Boundary 2: Bay air:wall [IF_skin]"}}, "s": 1}], [10, 16, 2.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit B, casing reaching Rack", "u": "W", "v": 13.36, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_rack], Boundary 2: Unit B, casing / Bay air radiation"}, "Q_21": {"n": "Radiation from Rack reaching Unit B, casing", "u": "W", "v": 11.36, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Unit B, casing / Bay air radiation, Boundary 2: Bay air:wall [IF_rack]"}}, "s": 1}], [10, 23, 2.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit B, casing reaching Bay door", "u": "W", "v": 10.41, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:Bay door, Boundary 2: Unit B, casing / Bay air radiation"}, "Q_21": {"n": "Radiation from Bay door reaching Unit B, casing", "u": "W", "v": 8.41, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Unit B, casing / Bay air radiation, Boundary 2: Bay air:Bay door"}}, "s": 1}], [10, 19, 19.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Unit B, casing reaching Skin", "u": "W", "v": 44.94, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_skin], Boundary 2: Unit B, casing / Bay air radiation"}, "Q_21": {"n": "Radiation from Skin reaching Unit B, casing", "u": "W", "v": 25.94, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Unit B, casing / Bay air radiation, Boundary 2: Bay air:wall [IF_skin]"}}, "s": 1}], [16, 23, 4.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Rack reaching Bay door", "u": "W", "v": 80.05, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:Bay door, Boundary 2: Bay air:wall [IF_rack]"}, "Q_21": {"n": "Radiation from Bay door reaching Rack", "u": "W", "v": 76.05, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_rack], Boundary 2: Bay air:Bay door"}}, "s": 1}], [16, 19, 28.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Rack reaching Skin", "u": "W", "v": 87.17, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_skin], Boundary 2: Bay air:wall [IF_rack]"}, "Q_21": {"n": "Radiation from Skin reaching Rack", "u": "W", "v": 59.17, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_rack], Boundary 2: Bay air:wall [IF_skin]"}}, "s": 1}], [23, 19, 2.0, {"x": "Q_12 - Q_21", "v": {"Q_12": {"n": "Radiation from Bay door reaching Skin", "u": "W", "v": 7.01, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:wall [IF_skin], Boundary 2: Bay air:Bay door"}, "Q_21": {"n": "Radiation from Skin reaching Bay door", "u": "W", "v": 5.01, "r": "Incoming Radiation in the detailed radiation exchange of the S2S solver, Boundary 1: Bay air:Bay door, Boundary 2: Bay air:wall [IF_skin]"}}, "s": 1}]], "box": {"bay": [0, 2, 0, 1, 0, 1.2], "rack": [0.3, 1.7, 0.3, 0.7, 0.1, 0.22], "A": [0.4, 0.7, 0.35, 0.65, 0.22, 0.55], "C": [1.3, 1.6, 0.35, 0.65, 0.22, 0.5], "skin": [0, 2, 0, 1, 1.2, 1.23]}, "at": {"vent": [0, 0.5, 0.9], "exh": [2, 0.5, 0.9], "Bin": [0.85, 0.5, 0.38], "Bout": [1.15, 0.5, 0.38], "Bw": [1, 0.5, 0.4], "door": [1, 0, 0.75], "out": [1, 0.5, 1.23], "floor": [1, 0.5, 0.1], "face/IF_unit_A": [0.55, 0.5, 0.42], "face/IF_A_fan_in": [0.4, 0.5, 0.4], "face/IF_A_fan_out": [0.7, 0.5, 0.4], "face/IF_mount_A": [0.55, 0.5, 0.22], "face/IF_unit_C": [1.45, 0.5, 0.4], "face/IF_mount_C": [1.45, 0.5, 0.22], "face/IF_rack": [1, 0.5, 0.18], "face/IF_skin": [1, 0.5, 1.2]}}</script>
+<script>
+"use strict";
+const $=i=>document.getElementById(i), NS="http://www.w3.org/2000/svg";
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const D=JSON.parse($("data").textContent),N={};for(const n of D.nodes)N[n.id]=n;
+/* Flows of the data, then the radiation between pairs of surfaces: [surface 1, surface 2, value, calculation], where a surface is
+   the index of its flow of net radiation. With the pairs, the radiation box and its flows are only shown on request. */
+const NF=D.flows.length,PAIR=D.pairs||[],radOf=i=>D.flows[i].slice(0,2).find(x=>N[x].kind==="rad"),surf=i=>D.flows[i].slice(0,2).find(x=>N[x].kind!=="rad");
+const F0=D.flows.concat(PAIR.map(([i,j,v,k])=>[surf(i),surf(j),"rad",v,k])),PBOX=new Set(PAIR.map(p=>radOf(p[0])));
+const TY={src:["Heat source",""],air:["Fluid flow",""],conv:["Convection",""],rad:["Radiation","7 4"],cond:["Conduction",""],imp:["Imposed at wall","12 4 2 4"]};
+/* One unit for the page, from the largest flow. */
+const MAXV=Math.max(1e-12,...F0.map(f=>f[3]),...D.nodes.map(n=>Math.abs(n.gen||0))),[UK,UN]=MAXV>=1e7?[1e6,"MW"]:MAXV>=2e4?[1e3,"kW"]:MAXV>=.5?[1,"W"]:[1e-3,"mW"];
+const DEC=Math.max(0,Math.min(3,3-Math.floor(Math.log10(MAXV/UK)))),EPS=.5*UK*Math.pow(10,-DEC);
+const U=v=>{const[a,b]=(Math.abs(v)/UK).toFixed(DEC).split(".");return a.replace(/\B(?=(\d{3})+$)/g,"\u2009")+(b?"."+b:"")},W=v=>U(v)+" "+UN,V=v=>(v<=-EPS?"\u2212":"")+U(v);
+const CW=160,CH=48,TS=D.nodes.map(n=>n.T).filter(x=>x!=null),TMIN=Math.min(...TS),TMAX=Math.max(...TS);
+let VW=1120,VH=630;
+
+/* Ready-made groups of the Options panel. */
+const PRE=[["Solid regions",n=>n.kind==="region"&&n.solid],["Fluid regions",n=>n.kind==="region"&&!n.solid],["Inlets and outlets",n=>n.as==="flow"]]
+ .map(([t,f])=>({t,sets:[[t,D.nodes.filter(f).map(n=>n.id)]].filter(q=>q[1].length>1)}));
+/* Groups at the start: what is outside the model, the walls around each fluid (fluid regions joined by a flow count as one), and the
+   walls of a region with the same condition. Walls with an imposed heat stay alone: they often stand for equipment. */
+const SG="start",START=(()=>{const up={},root=r=>up[r]?root(up[r]):r,by=new Map(),add=(k,t,n)=>{if(!by.has(k))by.set(k,{t,m:[],r:new Set()});const g=by.get(k);g.m.push(n.id);g.r.add(N[n.reg].t)};
+ for(const[a,b,t]of D.flows)if(t==="air"&&[a,b].every(x=>N[x].kind==="region"&&!N[x].solid)&&root(a)!==root(b))up[root(b)]=root(a);
+ for(const n of D.nodes)if(N[n.reg]&&!n.as&&!n.id.startsWith("interface/")){if(n.kind==="wall")add("w/"+root(n.reg),"Walls",n);else if(n.kind==="bc"&&!/heat/i.test(n.opt||""))add("c/"+n.reg+"/"+n.opt,n.opt||"Walls",n)}
+ const L=[...by].filter(([,g])=>g.m.length>1),o=L.map(([k,g])=>[L.length===1&&k[0]==="w"?"Walls":(k[0]==="w"?"Walls of ":g.t+", ")+[...g.r].slice(0,2).join(", ")+(g.r.size>2?"...":""),g.m]),e=D.nodes.filter(n=>n.as==="outside").map(n=>n.id);
+ if(e.length>1)o.push(["Surroundings",e]);return o})();
+
+const fresh=()=>({groups:[],pos:{},pv:{},names:{},lv:{},seq:0});
+let st=fresh(),view="map",sel=new Set(),hide=new Set(),lim=0,gross=false,multi=false,hist=[],cams={};
+const copy=o=>JSON.parse(JSON.stringify(o));
+const push=()=>{hist.push(copy(st));if(hist.length>60)hist.shift()};
+
+/* ---------- model ---------- */
+const G=id=>st.groups.find(g=>g.id===id);
+/* Level of each region: 1 region only, 2 region and boundaries, 3 boundaries only.
+   At level 1 the walls belong to the region. At level 3 the region is a dot, and the interfaces and the walls that the
+   data do not hold as objects are drawn as boxes: each flow through such a face is cut in two flows of the same value. */
+const ALL=D.nodes.map(n=>n.id),REG=D.nodes.filter(n=>n.kind==="region"),lv=r=>st.lv[r]||2;
+const FACE=D.flows.map(([a,b,t,,k])=>{const A=N[a],B=N[b],r=A.kind==="region"?A:B.kind==="region"?B:null,o=r===A?B:A;
+ if(!r||[A,B].some(n=>n.kind==="wall"||n.as==="flow"||n.id.startsWith("interface/")))return null;
+ const v=k?k.v:{},T=v.T_w||(t==="air"?v.T:null);let id,n={};
+ if(o.as==="outside"&&o.reg===r.id){id=o.id.replace(/\/(ambient|surroundings)$/,"");if(N[id]&&!N[id].face)return null;n={t:o.t.replace(/, [^,]*$/,""),s:"Wall",opt:o.opt,regs:[r.id]}}
+ else{const p=Object.values(v).map(i=>/^(.*) > .*\[([^\]]+)\]$/.exec(i.o||"")).filter(Boolean);if(!p.length)return null;id="face/"+p[0][2];
+  n={t:p[0][2],s:"Interface",regs:REG.filter(x=>x.id===a||x.id===b||p.some(q=>q[1]===x.t)).map(x=>x.id)}}
+ if(!N[id])N[id]={id,kind:"wall",face:true,...n};const f=N[id];if(T&&f.T==null)f.T=T.v;f.regs=[...new Set([...f.regs,...n.regs])];return id});
+const FACES=Object.keys(N).filter(i=>N[i].face),open3=i=>N[i].regs.some(r=>lv(r)===3),live=()=>[...(direct()?ALL.filter(i=>!PBOX.has(i)):ALL),...FACES.filter(open3)];
+const direct=()=>PBOX.size>0&&st.rad!=="box",used0=i=>i>=NF?direct():!(direct()&&(PBOX.has(F0[i][0])||PBOX.has(F0[i][1])));
+/* Flows of the current levels: from, to, type, value, index in the data. Heat reaches a face of a solid by conduction. */
+let FL=null,FV=null,FR=null;
+function F(){if(FV===st.lv&&FR===st.rad&&FL)return FL;FV=st.lv;FR=st.rad;return FL=F0.flatMap(([a,b,t,v],i)=>{if(!used0(i))return[];
+ if(i>=NF){const[fa,fb]=PAIR[i-NF].map((k,n)=>n<2&&FACE[k]&&open3(FACE[k])?FACE[k]:null),o=[];if(fa)o.push([a,fa,N[a].solid?"cond":t,v,i]);o.push([fa||a,fb||b,t,v,i]);if(fb)o.push([fb,b,N[b].solid?"cond":t,v,i]);return o}
+ const f=FACE[i];if(!f||!open3(f))return[[a,b,t,v,i]];const ty=x=>N[x].solid&&(t==="conv"||t==="rad")?"cond":t;return[[a,f,ty(a),v,i],[f,b,ty(b),v,i]]})}
+/* Exchanges of one surface against its net radiation. */
+const SUMS=[...new Set(PAIR.flatMap(p=>[p[0],p[1]]))].map(i=>{const[a,,,v]=D.flows[i],net=a===surf(i)?v:-v,q=PAIR.filter(p=>p[0]===i||p[1]===i),sum=q.reduce((t,p)=>t+(p[0]===i?p[2]:-p[2]),0);
+ return{i,net,sum,n:q.length,ok:Math.abs(sum-net)<=Math.max(.02*Math.abs(net),.001*MAXV)}});
+const fold=id=>N[id].kind==="wall"&&!N[id].face&&lv(N[id].reg)===1?N[id].reg:id;
+/* An open group shows its members; it can be closed again. */
+const inG=(g,id)=>g.m.includes(id)&&!(g.p===SG&&N[id].as!=="outside"&&lv(N[id].reg)===3),holds=(g,id)=>!g.open&&inG(g,id),openOf=id=>st.groups.find(g=>g.open&&inG(g,id));
+const owner=id=>{const f=fold(id),g=st.groups.find(g=>holds(g,f));return g?g.id:f};
+/* Name given by the user, else the name in the simulation. */
+const name=id=>st.names[id]||N[id].t;
+const mem=id=>{const g=G(id),on=g&&new Set(live());return(g?g.m.filter(x=>on.has(x)&&holds(g,x)&&fold(x)===x):[id]).flatMap(x=>lv(x)===1?[x,...ALL.filter(w=>w!==x&&fold(w)===x)]:[x])};
+const isDot=id=>!!N[id]&&lv(id)===3;
+const shown=()=>[...new Set(live().map(owner))];
+function info(id){const g=G(id);let o;
+ if(!g)o={...N[id],t:name(id),gen:N[id].gen||0,x:0,y:0};
+ else{const m=mem(id).map(x=>N[x]),T=m.map(x=>x.T).filter(x=>x!=null),a=Math.min(...T),b=Math.max(...T),bc=outer(mem(id));
+  o={t:g.name,s:m.length+(m.every(x=>x.kind==="wall")?" wall":" object")+(m.length>1?"s":""),T:T.length?b:null,Tr:T.length&&a!==b?[a,b]:null,gen:m.reduce((s,x)=>s+(x.gen||0),0),kind:bc?"bc":"region",grp:true,x:0,y:0};
+  if(m.every(x=>x.as==="outside")&&o.Tr)o.T=o.Tr=null;if(bc){const v=-balance([id]).tot;o.s=Math.abs(v)<EPS?"no net heat":(v>0?"gives ":"takes ")+W(v)}}
+ const p=mvd()[id]||auto()[id];if(p){o.x=p[0];o.y=p[1]}return o}
+function flows(both){const m=new Map(),get=k=>m.get(k)||m.set(k,{v:0}).get(k);
+ for(const[a,b,t,v]of F()){const p=owner(a),q=owner(b);if(p!==q){get(p+"|"+q+"|"+t).v+=v}}
+ const out=[];for(const[k,o]of m){const[a,b,t]=k.split("|"),w=m.get(b+"|"+a+"|"+t),z=w?w.v:0;if(both&&t==="air"||!z)out.push({a,b,t,v:o.v});else if(o.v>z)out.push({a,b,t,v:o.v-z})}
+ return out.filter(f=>f.v>=EPS)}
+/* Boxes moved by hand: one set for the layout by heat path and one for each view by position. */
+const mvd=()=>st.lay?st.pv[st.lay]||(st.pv[st.lay]={}):st.pos;
+/* Boundary conditions, with or without their walls: the balance of such a set is the heat it receives. */
+function outer(ms){return ms.some(x=>N[x].kind==="bc")&&!ms.some(x=>N[x].kind==="region"||N[x].kind==="rad")}
+/* Boundary conditions inside a mixed selection count as supply or removal. */
+function balance(ids){const ms=new Set(ids.flatMap(mem)),reg=!outer([...ms]),ext=new Map();let gen=0,sup=0,tot=0;
+ for(const x of ms)gen+=N[x].gen||0;
+ for(const[a,b,t,v]of F()){const x=ms.has(a),y=ms.has(b);
+  if(x&&y){if(reg&&N[a].kind==="bc")sup+=v;if(reg&&N[b].kind==="bc")sup-=v}
+  else if(x||y){const k=owner(x?b:a)+"|"+t;ext.set(k,(ext.get(k)||0)+(y?v:-v));tot+=y?v:-v}}
+ const rows=[...ext].map(([k,v])=>{const[o,t]=k.split("|");return{o,t,v}}).filter(r=>Math.abs(r.v)>=EPS).sort((p,q)=>q.v-p.v);
+ const thru=rows.reduce((s,r)=>s+Math.max(0,r.v),0)+Math.max(0,gen)+Math.max(0,sup);return{rows,gen,sup,tot:tot+gen+sup,reg,thru}}
+const pass=f=>!hide.has(f.t)&&f.v>=lim;
+
+/* ---------- formulas ----------
+   A calculation is one expression of its inputs. The same expression gives the symbols, the numbers and the value. */
+const XC={};
+function parse(s){if(XC[s])return XC[s];const t=s.match(/[A-Za-z]\w*|\d+(?:\.\d+)?|[-+*/()]/g);let i=0;
+ const add=()=>{let a=mul();while(t[i]==="+"||t[i]==="-")a={o:t[i++],a,b:mul()};return a},mul=()=>{let a=un();while(t[i]==="*"||t[i]==="/")a={o:t[i++],a,b:un()};return a},
+ un=()=>t[i]==="-"?(i++,{o:"n",a:un()}):at(),at=()=>{const k=t[i++];if(k==="("){const a=add();i++;return a}if(/^\d/.test(k))return{o:"c",v:+k};if(t[i]==="("){i++;const a=add();i++;return{o:"f",f:k,a}}return{o:"v",k}};
+ return XC[s]=add()}
+/* Value and size of the largest term; null when an input is missing. */
+function calcX(e,v){const x=typeof e==="string"?parse(e):e;if(x.o==="c")return[x.v,Math.abs(x.v)];if(x.o==="v"){const i=v[x.k];return i&&i.v!=null?[i.v,Math.abs(i.v)]:null}if(x.o==="f")return null;
+ const a=calcX(x.a,v);if(!a)return null;if(x.o==="n")return[-a[0],a[1]];const b=calcX(x.b,v);if(!b)return null;
+ const r=x.o==="+"?a[0]+b[0]:x.o==="-"?a[0]-b[0]:x.o==="*"?a[0]*b[0]:a[0]/b[0];
+ return isFinite(r)?[r,x.o==="+"||x.o==="-"?Math.max(a[1],b[1]):x.o==="*"?Math.max(Math.abs(r),a[1]*Math.abs(b[0])):Math.max(Math.abs(r),a[1]/Math.abs(b[0]))]:null}
+/* Audit of one flow: recalculation from the inputs, then each second value. A gap counts above 0.1 % of the largest flow of the model. */
+function audit(q,k){if(!k)return null;const r=calcX(k.x,k.v),ref=q*(k.s||1),rows=[];
+ const rec=r&&{v:r[0],gap:Math.abs(r[0]-ref),ok:Math.abs(r[0]-ref)<=1e-4*Math.abs(ref)+1e-7*r[1]+1e-9};
+ for(const c of k.c||[]){const z=calcX(c.x,k.v);if(z)rows.push({...c,v:z[0],gap:Math.abs(z[0]-ref),rel:Math.abs(z[0]-ref)/Math.max(Math.abs(ref),1e-30),ok:Math.abs(z[0]-ref)<=Math.max(c.tol*Math.abs(ref),.001*MAXV)})}
+ return{ref,rec,rows,st:!rec||!rec.ok||rows.some(c=>!c.ok)?"bad":rows.length?"ok":"one"}}
+/* Typography of an expression: symbols (v null) or numbers. */
+const sym=k=>{const[b,...r]=k.split("_"),s=r.join("_");return`<span class="sy"><i>${b==="mdot"?"\u1e41":b}</i>${s?`<sub>${s}</sub>`:""}</span>`};
+const num=(v,d=6)=>{const a=Math.abs(v),m=v<0?"\u2212":"";if(!isFinite(v))return"n/a";if(a<1e-9)return"0";if(a<1e-3||a>=1e7){const[p,e]=a.toExponential(3).split("e");return`${m}${p}\u00d710<sup>${String(+e).replace("-","\u2212")}</sup>`}
+ const[p,q]=String(+a.toPrecision(d)).split(".");return m+p.replace(/\B(?=(\d{3})+$)/g,"\u2009")+(q?"."+q:"")};
+function show(e,v,lvl=0,lead=true){const x=typeof e==="string"?parse(e):e,par=(l,s)=>l<lvl?"("+s+")":s;
+ if(x.o==="c")return String(x.v);
+ if(x.o==="v"){if(!v)return sym(x.k);const n=v[x.k];return!n||n.v==null?"?":n.v<0&&!lead?`(${num(n.v)})`:num(n.v)}
+ if(x.o==="f")return`<span class="in">\u222b</span>\u2009${show(x.a,v,2)}\u2009d<i>${x.f==="vint"?"V":"A"}</i>`;
+ if(x.o==="n")return par(1,"\u2212"+show(x.a,v,2,false));
+ if(x.o==="+"||x.o==="-")return par(1,show(x.a,v,1,lead)+(x.o==="+"?" + ":" \u2212 ")+show(x.b,v,x.o==="-"?2:1,false));
+ if(x.o==="/")return`<span class="fr"><span>${show(x.a,v)}</span><span>${show(x.b,v)}</span></span>`;
+ return par(2,show(x.a,v,2,lead)+(v?" \u00d7 ":"\u2009")+show(x.b,v,2,false))}
+const used=(e,s=new Set())=>{const x=typeof e==="string"?parse(e):e;if(x.o==="v")s.add(x.k);else{if(x.a)used(x.a,s);if(x.b)used(x.b,s)}return s};
+const plain=(x,v)=>x.replace(/[A-Za-z]\w*/g,k=>v[k]&&v[k].v!=null?(v[k].v<0?"("+v[k].v+")":v[k].v):k);
+
+/* ---------- calculation of an arrow ----------
+   An arrow "pk" is a set of flows: from A to B of one type, the sources of A (t src), or the boundaries inside A (sup). */
+const AUD=F0.map(f=>audit(f[3],f[4])),AUN={};for(const n of D.nodes)if(n.gen)AUN[n.id]=audit(n.gen,n.calc);
+const RANK={bad:3,one:2,ok:1},aud=p=>p.n?AUN[p.n]:AUD[p.i];
+let pk=null,leaf=null,RP=[];
+const shut=()=>{pk=leaf=null};
+function parts(p){const A=new Set(p.A),B=p.B&&new Set(p.B),o=[];
+ if(p.f!=null)return[{i:p.f,v:F0[p.f][3],j:F().findIndex(f=>f[4]===p.f)}];
+ if(p.t==="src"){for(const i of A)if(N[i].gen)o.push({n:i,v:N[i].gen})}
+ else F().forEach(([a,b,t,v,i],j)=>{if(p.sup){if(A.has(a)&&A.has(b)&&(N[a].kind==="bc")!==(N[b].kind==="bc"))o.push({i,j,v:N[a].kind==="bc"?v:-v})}
+  else if(t===p.t){if(A.has(a)&&B.has(b))o.push({i,j,v});else if(!p.g&&A.has(b)&&B.has(a))o.push({i,j,v:-v})}});
+ return o.sort((x,y)=>Math.abs(y.v)-Math.abs(x.v))}
+const worst=q=>q.reduce((s,p)=>{const a=aud(p),r=a?a.st:"one";return RANK[r]>RANK[s]?r:s},"ok");
+const sig=p=>parts(p).map(q=>q.n||"f"+q.j).sort().join(),arrow=(f,g)=>f.t==="src"?{A:mem(f.a||f.b),t:"src"}:{A:mem(f.a),B:mem(f.b),t:f.t,g:g&&f.t==="air"};
+/* Arrows of the current view, largest first. */
+const arrows=()=>(view==="table"||view==="map"&&gross?allFlows():[...flows(false),...allFlows().filter(f=>f.t==="src")].sort((a,b)=>b.v-a.v)).filter(pass).map(f=>arrow(f,view==="table"||view==="map"&&gross));
+function keysOf(p){const s=new Set();for(const q of leaf||parts(p).length===1?[leaf||parts(p)[0]]:parts(p)){if(q.n){const o=owner(q.n);s.add("gen:"+o+o+"src");s.add(o+"snk:"+o+"src")}
+  else{const[a,b,t]=F()[q.j],x=owner(a),y=owner(b);s.add(x+y+t);s.add(y+x+t);if(x===y){s.add("sup:"+x+x+"air");s.add(x+"rem:"+x+"air")}}}return s}
+function openArrow(p){pk=p;leaf=null;side();mark();$("side").scrollTop=0;if(innerWidth<=920)$("side").scrollIntoView({block:"start"})}
+function closeArrow(){if(leaf&&parts(pk).length>1)leaf=null;else shut();side();mark()}
+function mark(){rest();document.querySelectorAll("tr[data-s]").forEach(r=>r.classList.toggle("on",!!pk&&r.dataset.s===sig(pk)));if(pk&&svg)reveal(svg.querySelector(".lb.on")||svg.querySelector(".edge.on"))}
+function step(d){if(leaf&&parts(pk).length>1){const q=parts(pk),i=q.findIndex(x=>x.i===leaf.i&&x.n===leaf.n);leaf=q[(i+d+q.length)%q.length];side();mark();return}
+ const L=arrows(),s=sig(pk),i=L.findIndex(p=>sig(p)===s);if(L.length)openArrow(L[((i<0?(d>0?-1:0):i)+d+L.length)%L.length])}
+const ends=q=>q.n?(q.v>0?["Heat source",name(q.n)]:[name(q.n),"Heat sink"]):[name(F0[q.i][0]),name(F0[q.i][1])];
+const typeOf=q=>q.n?"src":F0[q.i][2],calcOf=q=>q.n?N[q.n].calc:F0[q.i][4];
+const pct=r=>r<5e-5?"below 0.01 %":r<.1?(r*100).toPrecision(2)+" %":(r*100).toFixed(0)+" %";
+/* Heat source: disc with a heating element. */
+const coil=(x,y)=>`M${x-8} ${y}h2.5l1.5 -4.5l2.7 9l2.6 -9l2.7 9l1.5 -4.5h2.5`;
+const disc=w=>`<svg class="hs kd" width="${w}" height="${w}" viewBox="-13.5 -13.5 27 27" aria-hidden="true"><circle class="dk" r="12"/><path class="co" d="${coil(0,0)}"/></svg>`;
+const key=t=>t==="src"?disc(16):`<span class="key" style="color:var(--${t})"></span>`,low=t=>TY[t][0].toLowerCase();
+/* Clickable table rows, also with the keyboard. */
+const rowsOn=(a,s,f)=>a.querySelectorAll(s).forEach(r=>{r.onclick=()=>f(r);r.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();f(r)}}});
+
+/* Table with a header line. Column ">x": numbers, on the right. Row: cells, or a text for a line over all columns, or {c: cells, a: attributes, k: class}. */
+function gt(cols,rows,cls=""){const num=cols.map(c=>c[0]===">"),td=r=>r.map((c,i)=>c&&c.span?`<td colspan="${c.span}">${c.h}</td>`:`<td${c&&c.k?` class="${c.k}"`:num[i]?' class="v"':""}>${c&&c.h!=null?c.h:c??""}</td>`).join("");
+ return`<table class="gt ${cls}"><thead><tr>${cols.map((c,i)=>`<th scope="col"${num[i]?' class="v"':""}>${c.replace(/^>/,"")}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>typeof r==="string"?`<tr class="sec"><th colspan="${cols.length}" scope="rowgroup">${r}</th></tr>`:Array.isArray(r)?`<tr>${td(r)}</tr>`:`<tr${r.k?` class="${r.k}"`:""} ${r.a||""}>${td(r.c)}</tr>`).join("")}</tbody></table>`}
+const typ=(t,n)=>({k:"ty",h:key(t)+(n||TY[t][0])}),deg=T=>T==null?"":dg(T),OK="OK",NO='<b class="bad">Check</b>';
+
+/* Short formula for the tooltip and the table. */
+function brief(q){if(!q.length)return"";if(q.length>1)return"Sum of "+q.length+" flows";const k=calcOf(q[0]);return k?`<span class="eqs"><i>Q</i> = ${show(k.d||k.x)}</span>`:""}
+/* Inputs of a calculation, then the report, the field and the object they are read from. An input with its own formula follows. */
+const PAIRSRC=/^(Incoming Radiation) in the (.*), Boundary 1: (.*), Boundary 2: (.*)$/;
+function inputs(v,ks,h="h3"){const own=ks.filter(s=>v[s].k),un=u=>({k:"un",h:esc(u)});
+ return`<${h}>Inputs</${h}>${gt(["Symbol","Quantity",">Value","Unit"],ks.map(s=>[{k:"eqs",h:sym(s)},esc(v[s].n),`<span title="${v[s].v}">${num(v[s].v)}</span>`,un(v[s].u)]))}
+ <${h}>Source of the inputs</${h}>${gt(["Symbol","Report","Field","Object"],ks.map(s=>{const i=v[s],m=PAIRSRC.exec(i.r||""),a={k:"eqs",h:sym(s)};return i.k?[a,{span:3,h:"Formula below"}]:m?[a,"Detailed radiation exchange, S2S solver",m[1],`Boundary 1: ${esc(m[3])}<br>Boundary 2: ${esc(m[4])}`]:i.o?[a,esc(i.r||""),esc(i.f||""),esc(i.o)]:[a,{span:3,h:esc(i.r||"")}]}),"src")}
+ ${own.map(s=>`<details><summary>Formula of ${sym(s)}, ${esc(v[s].n)}</summary><div class="eq"><div>${sym(s)} = ${show(v[s].k.x)}</div><div>= ${show(v[s].k.x,v[s].k.v)}</div><div>= <b>${num(v[s].v)} ${esc(v[s].u)}</b></div></div>${inputs(v[s].k.v,Object.keys(v[s].k.v),"h3")}</details>`).join("")}`}
+const noteX=(s,v)=>esc(s).replace(/[A-Za-z]\w*/g,w=>v[w]?`<span class="eqs">${sym(w)}</span>`:w);
+
+const V4=x=>(x<0?"\u2212":"")+num(Math.abs(x),4);
+function arrowSide(a){const q=parts(pk);if(!q.length){shut();return false}
+ const one=leaf||(q.length===1?q[0]:null),inSum=leaf&&q.length>1,L=inSum?q:arrows(),s=sig(pk),at=inSum?q.findIndex(x=>x.i===leaf.i&&x.n===leaf.n):L.findIndex(p=>sig(p)===s);
+ let h=`<div class="nav"><button class="lnk" id="c-back" type="button">${inSum?"Back to the sum":"Back"}</button><span class="sp"></span>${L.length>1?`<span class="dim">${at<0?"":at+1+" of "+L.length}</span><button class="lnk" id="c-p" type="button">Previous</button><button class="lnk" id="c-n" type="button">Next</button>`:""}</div>`;
+ const head=(x,y,t,v,n)=>`<h2>${esc(x)} → ${esc(y)}</h2><p>${key(t)}${n||TY[t][0]}, <b>${W(v)}</b></p>`;
+ if(!one){const tot=q.reduce((t,x)=>t+x.v,0),nm=k=>{const o=[...new Set(q.map(x=>{const e=x.n?null:F()[x.j];return e?owner((x.v>0)===(k===0)?e[0]:e[1]):owner(x.n)}))];return o.length===1?info(o[0]).t:o.length+" objects"};
+  const S0=pk.t==="src"?["Heat sources",nm(1)]:pk.sup?["Boundaries inside",new Set(pk.A.map(owner)).size>1?"Selection":info(owner(pk.A[0])).t]:[nm(0),nm(1)],S1=tot>=0?S0:[S0[1],S0[0]],sg=tot<0?-1:1;
+  h+=head(S1[0],S1[1],pk.t,Math.abs(tot),pk.sup?"Heat brought by the boundaries inside":"")+`<h3>Sum of ${q.length} flows</h3>${gt(["From","To","Type",">"+UN],[...q.map((x,i)=>{const[u,w]=ends(x);return{a:`data-q="${i}" tabindex="0"`,c:[esc(u),esc(w),typ(typeOf(x),worst([x])==="bad"?`<span class="bad">check</span>`:""),V(x.v*sg)]}}),{k:"tot",c:["Total","","",V(Math.abs(tot))]}])}`}
+ else{const k=calcOf(one),t=typeOf(one),[u,w]=ends(one),A=aud(one),g0=!one.n&&!leaf&&F()[one.j],c=g0&&(g0[0]!==F0[one.i][0]||g0[1]!==F0[one.i][1])?g0:null;h+=c?head(name(c[0]),name(c[1]),c[2],Math.abs(one.v))+`<p class="dim">Same heat as from ${esc(u)} to ${esc(w)}, ${low(t)}.</p>`:head(u,w,t,Math.abs(one.v));
+  if(!k||!A)h+=`<p>The file has no formula for this flow.</p>`;
+  else{const v=k.v,u1=[...used(k.x)].filter(s=>v[s]),single=parse(k.x).o==="v",neg=k.s<0,u2=A.rows.flatMap(c=>[...used(c.x)]).filter(s=>v[s]),ks=[...new Set([...u1,...u2,...Object.keys(v)])];
+   const inf=(k.i||[]).map(c=>[c,calcX(c.x,v)]).filter(([c,z])=>z&&!(/^h /.test(c.n)&&z[0]<=0)),pair=one.i>=NF;
+   h+=`<h3>Formula</h3><div class="eq">${`<div><i>Q</i> = ${show(k.d||k.x)}</div>`}${single?"":`<div>= ${show(k.x,v)}</div>`}<div>= <b>${A.rec?num(A.rec.v):"n/a"} W</b></div></div>
+   ${A.rec&&A.rec.ok?"":`<p class="bad">The formula does not give the value of the arrow, ${num(A.ref)} W.</p>`}
+   ${neg?`<p class="dim">Counted from ${esc(w)} to ${esc(u)}. The minus sign means the heat goes the other way.</p>`:""}
+   ${pair?`<h3>Check of the two surfaces</h3>${gt(["Surface",">Exchanges",">Sum, W",">Net radiation, W","Result"],PAIR[one.i-NF].slice(0,2).map(i=>(x=>[esc(surfName(i)),x.n,V4(x.sum),V4(x.net),x.ok?OK:NO])(SUMS.find(x=>x.i===i))))}<p class="dim">Positive: heat given by the surface. Reflected radiation is counted from the last surface it left.</p>`
+    :`<h3>Second calculation</h3>`+(A.rows.length?A.rows.map(c=>`<div class="eq"><div><i>Q</i> = ${show(c.x)}</div>${parse(c.x).o==="v"?"":`<div>= ${show(c.x,v)}</div>`}</div>`).join("")+gt(["Method",">W",">Difference","Result"],[["Formula above",A.rec?num(A.rec.v):"","",""],...A.rows.map(c=>[esc(c.n),num(c.v),pct(c.rel),c.ok?OK:NO])]):k.note?`<p>${noteX(k.note,v)}</p>`:"<p>None. STAR-CCM+ has no other value for this flow.</p>")}
+   ${inf.length?`<h3>Related values</h3>${gt(["Quantity",">Value","Unit"],inf.map(([c,z])=>[esc(c.n),num(Math.abs(z[0]),4),{k:"un",h:esc(c.u)}]))}`:""}
+   ${inputs(v,ks)}
+   <div class="acts"><button class="btn" id="c-copy" type="button">Copy as text</button></div>`}}
+ a.innerHTML=h;$("c-back").onclick=closeArrow;if($("c-p")){$("c-p").onclick=()=>{step(-1);$("c-p").focus()};$("c-n").onclick=()=>{step(1);$("c-n").focus()}}
+ rowsOn(a,"[data-q]",r=>{leaf=q[+r.dataset.q];side();mark();a.scrollTop=0});if($("c-copy"))$("c-copy").onclick=()=>copyText(asText(one));return true}
+
+const listIn=(v,pre="")=>Object.entries(v).flatMap(([s,i])=>[[pre+s,i],...(i.k?listIn(i.k.v,pre+s+" / "):[])]);
+function asText(q){const k=calcOf(q),A=aud(q),[u,w]=ends(q);return[`${u} -> ${w}, ${low(typeOf(q))}: ${Math.abs(q.v)} W`,`${D.title}, ${D.sub}`,"",`Q = ${k.x}`,`  = ${plain(k.x,k.v)}`,`  = ${A.rec&&A.rec.v} W`,"",...listIn(k.v).map(([s,i])=>`${s} = ${i.v} ${i.u}   ${i.n}; ${i.k?i.k.x:[i.r,i.f&&"of "+i.f,i.o].filter(Boolean).join(" ")}`),"",q.i>=NF?"Check of the two surfaces":"Second calculation",...(q.i>=NF?PAIR[q.i-NF].slice(0,2).map(i=>(x=>`${surfName(i)}: sum of ${x.n} exchanges ${num(x.sum)} W, net radiation ${num(x.net)} W`)(SUMS.find(x=>x.i===i))):A.rows.length?A.rows.map(c=>`${c.n}: Q = ${c.x} = ${c.v} W, difference ${pct(c.rel)}`):["None"])].join("\n")}
+async function copyText(s){try{await navigator.clipboard.writeText(s)}catch(e){const t=document.createElement("textarea");t.value=s;document.body.append(t);t.select();const ok=document.execCommand("copy");t.remove();if(!ok){toast("The browser did not allow the copy.");return}}toast("Copied")}
+/* Every flow without grouping, one line per input. */
+function calcCsv(){const L=[...F0.map((f,i)=>({i,v:f[3]})).filter(x=>used0(x.i)),...D.nodes.filter(n=>n.gen).map(n=>({n:n.id,v:n.gen}))];
+ return csv([["flow","from","to","type","heat_flow_W","sign","formula","formula_value_W","second_formula","second_value_W","difference_percent","symbol","input","value","unit","report","field","object"],...L.flatMap((q,n)=>{const k=calcOf(q),A=aud(q),[u,w]=ends(q),c=A&&A.rows[0],h=[n+1,u,w,TY[typeOf(q)][0],Math.abs(q.v)];
+  return k?listIn(k.v).map(([s,i])=>[...h,k.s||1,"Q = "+k.x,A.rec&&A.rec.v,c?"Q = "+c.x:"",c?c.v:"",c?c.rel*100:"",s,i.n,i.v,i.u,i.k?i.k.x:i.r,i.f,i.o]):[h]})])}
+/* One sentence on the second calculations, or the list of the flows that do not match. */
+let BAD=[];
+const surfName=i=>{const n=surf(i),f=FACE[i];return name(n)+(f&&f!==n?", "+name(f):"")};
+function checks(){const L=[...AUD.slice(0,NF).map((a,i)=>({i,v:F0[i][3],a})),...Object.keys(AUN).map(n=>({n,v:N[n].gen,a:AUN[n]}))].filter(x=>x.a),two=L.filter(x=>x.a.rows.length),fit=two.filter(x=>x.a.rows.every(c=>c.ok)).length,rec=L.filter(x=>x.a.rec&&x.a.rec.ok).length,good=SUMS.filter(x=>x.ok).length,row=(t,a,b)=>[t,`${a} of ${b}`,a===b?OK:NO];BAD=L.filter(x=>x.a.st==="bad");
+ const r=[];if(L.length)r.push(row("Flows equal to their formula",rec,L.length));if(two.length)r.push(row("Second calculations that match",fit,two.length),["Flows without a second calculation",String(L.length-two.length),""]);if(SUMS.length&&direct())r.push(row("Surfaces whose radiation exchanges add up",good,SUMS.length));if(!r.length)return"";
+ return`<h3>Checks</h3>${gt(["Check",">Number","Result"],r)}${BAD.length?`<h3 class="bad">Flows to check</h3>${gt(["From","To","Type",">"+UN],BAD.map((x,i)=>({a:`data-bad="${i}" tabindex="0"`,c:[...ends(x).map(esc),typ(typeOf(x)),U(Math.abs(x.v))]})))}`:""}${good<SUMS.length&&direct()?`<p class="bad">The radiation exchanges do not add up to the net radiation of ${SUMS.filter(x=>!x.ok).map(x=>esc(surfName(x.i))).join(", ")}.</p>`:""}`}
+
+/* ---------- svg helpers ---------- */
+function el(n,a,p){const e=document.createElementNS(NS,n);for(const k in a)if(a[k]!=null)e.setAttribute(k,a[k]);if(p)p.appendChild(e);return e}
+function txt(p,c,x,y,s,a){const e=el("text",{class:c,x,y,"text-anchor":a||"start","dominant-baseline":"central"},p);e.textContent=s;return e}
+const dg=T=>T.toFixed(TMAX-TMIN<20&&T%1?1:0).replace("-","\u2212"),temp=o=>o.Tr&&dg(o.Tr[0])!==dg(o.Tr[1])?dg(o.Tr[0])+" to "+dg(o.Tr[1])+" \u00b0C":o.T!=null?dg(o.T)+" \u00b0C":"";
+const heat=T=>{const p=Math.max(0,Math.min(1,(T-TMIN)/Math.max(1,TMAX-TMIN)))*200;return p<100?`color-mix(in oklab, var(--mid) ${Math.round(p)}%, var(--cold))`:`color-mix(in oklab, var(--hot) ${Math.round(p-100)}%, var(--mid))`};
+let svg;
+function focusOn(ids){if(!svg)return;const on=new Set(ids);svg.classList.toggle("focus",on.size>0);
+ svg.querySelectorAll("[data-a]").forEach(e=>e.classList.toggle("on",on.has(e.dataset.a)||on.has(e.dataset.b)))}
+function only(k){svg.classList.add("focus");svg.querySelectorAll("[data-a]").forEach(e=>e.classList.toggle("on",e.dataset.k===k))}
+function rest(){if(!pk||!svg)return focusOn(sel);const k=keysOf(pk);svg.classList.add("focus");svg.querySelectorAll("[data-a]").forEach(e=>e.classList.toggle("on",k.has(e.dataset.k)))}
+function tip(e,h){const t=$("tip");if(!h){t.hidden=true;return}t.innerHTML=h;t.hidden=false;const r=t.getBoundingClientRect();
+ t.style.left=Math.max(8,Math.min(innerWidth-r.width-8,e.clientX+14))+"px";t.style.top=(e.clientY+r.height+24>innerHeight?e.clientY-r.height-10:e.clientY+16)+"px"}
+function wire(g,f,from,to,k=f.a+f.b+f.t,p=arrow(f,view==="map"&&gross)){const q=parts(p);g.dataset.a=f.a;g.dataset.b=f.b;g.dataset.k=k;
+ const n=`${from||info(f.a).t} → ${to||info(f.b).t}`,h=`${esc(n)}<br>${TY[f.t][0]}, <b>${W(f.v)}</b>${brief(q)?`<span class="eqs">${brief(q)}</span>`:""}${worst(q)==="bad"?`<span class="bad">Does not match the second calculation</span>`:""}`;
+ g.onpointermove=e=>{if(busy)return;only(k);tip(e,h)};g.onpointerleave=()=>{tip();if(!busy)rest()};g.onclick=()=>{tip();openArrow(p)};
+ if(!g.classList.contains("lb")){g.setAttribute("tabindex",0);g.setAttribute("role","button");g.setAttribute("aria-label",`${n}, ${TY[f.t][0]}, ${W(f.v)}`);g.onfocus=()=>{if(g.matches(":focus-visible"))only(k)};g.onblur=rest;g.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openArrow(p)}}}}
+
+/* ---------- shapes ---------- */
+const SRC=50,BH=38;
+const shape=id=>{const m=mem(id).map(x=>N[x].kind);return m.includes("region")?"region":m.includes("rad")?"radx":"bnd"},half=id=>(shape(id)==="bnd"?BH:CH)/2;
+/* Heat source of a box, 0 when not shown. */
+const srcW=id=>{const v=mem(id).reduce((t,x)=>t+(N[x].gen||0),0);return hide.has("src")||Math.abs(v)<Math.max(EPS,lim)?0:v};
+/* Symbol of a boundary, 20 units wide around x, y: opening with the flow direction, interface, outside, or wall. */
+function icon(id,x,y){const k=new Set(mem(id).map(i=>N[i]).map(n=>n.as==="flow"?(n.m<0?"out":"in"):n.s==="Interface"?"if":n.as==="outside"?"env":"wall")),t=k.size===1?[...k][0]:"wall",p=(a,b)=>`M${x+a} ${y+b}`;
+ return t==="in"?p(-9,0)+"h12m-4 -4l4 4l-4 4"+p(3,-8)+"h5v16h-5":t==="out"?p(-3,0)+"h12m-4 -4l4 4l-4 4"+p(-3,-8)+"h-5v16h5":t==="if"?p(-3,-9)+"v18"+p(3,-9)+"v18":
+  t==="env"?[-6,0,6].map(d=>p(d,-8)+"c4 4 -4 4 0 8c4 4 -4 4 0 8").join(""):p(4,-9)+"v18"+[-5,1,7].map(d=>p(4,d)+"l-7 5").join("")}
+/* Shapes explained below the drawing: sign, text. */
+function shapes(){const sk=view==="sankey",m=new Set(shown().map(i=>isDot(i)?"dot":shape(i))),q=[];
+ if(m.has("region"))q.push(["region","Region",sk?'<rect class="nb" x="9" y="1" width="8" height="16" rx="2"/>':'<rect class="bx" x="1.5" y="2" width="24" height="14" style="fill:var(--mid)"/>']);
+ if(m.has("dot"))q.push(["card dot","Region, boundaries only",sk?'<rect x="9" y="1" width="8" height="16" rx="2" style="fill:var(--line2)"/>':'<rect class="bx" x="8" y="1" width="11" height="16" rx="5.5"/>']);
+ if(m.has("bnd"))q.push(["bnd","Boundary",sk?'<rect class="nb" x="9" y="1" width="8" height="16" rx="2"/>':'<rect class="bk" x="1" y="2" width="26" height="14" rx="7"/><path d="M11 2H8a7 7 0 0 0 0 14H11Z" style="fill:var(--mid)"/><rect class="bx" x="1" y="2" width="26" height="14" rx="7"/>']);
+ if(m.has("radx"))q.push(["radx","Radiation exchange",sk?'<rect class="nb" x="9" y="1" width="8" height="16" rx="2"/>':'<rect class="bx" x="1" y="2" width="26" height="14"/>']);return q}
+
+/* ---------- map ---------- */
+let busy=false,frame=null;
+function drawMap(host){
+ const A=auto();VW=A.w;VH=A.h;
+ svg=el("svg",{viewBox:`0 0 ${VW} ${VH}`,role:"group","aria-label":"Heat flow map"},host);
+ if(A.rects)ground(svg,A);
+ const le=el("g",{},svg),lc=el("g",{},svg),ll=el("g",{},svg),ids=shown().filter(i=>A[i]),P={};ids.forEach(i=>P[i]=info(i));
+ const fl=flows(gross).filter(pass),port={},max=MAXV;
+ for(const f of fl){const a=P[f.a],b=P[f.b],dx=b.x-a.x,dy=b.y-a.y,h=Math.abs(dx)>(isDot(f.a)?6:CW/2)+(isDot(f.b)?6:CW/2)+26;
+  f.sa=h?(dx>0?"r":"l"):(dy>0?"b":"t");f.sb=h?(dx>0?"l":"r"):(dy>0?"t":"b");
+  f.w=Math.max(2,f.v/max*20);
+  (port[f.a+f.sa]=port[f.a+f.sa]||[]).push({f,e:"pa",o:b,n:a,s:f.sa});(port[f.b+f.sb]=port[f.b+f.sb]||[]).push({f,e:"pb",o:a,n:b,s:f.sb})}
+ for(const i of ids)if(!isDot(i))P[i].hh=half(i);else{P[i].hw=6;P[i].hh=Math.max(6,...["l","r"].map(q=>(port[i+q]||[]).reduce((t,p)=>t+Math.max(p.f.w,9)+4,0)/2))}
+ for(const k in port){const L=port[k],v=L[0].s==="l"||L[0].s==="r";L.sort((p,q)=>(v?p.o.y-q.o.y:p.o.x-q.o.x)||(p.f.t<q.f.t?-1:1)||(p.f.v-q.f.v));
+  const tot=L.reduce((s,p)=>s+Math.max(p.f.w,9),0),dot=L[0].n.hw,room=dot?tot+4*L.length:(v?2*L[0].n.hh:CW)-8,gap=Math.min(dot?4:8,Math.max(1,(room-tot)/L.length));let c=-(tot+gap*(L.length-1))/2;
+  for(const p of L){const w=Math.max(p.f.w,9),o=c+w/2;c+=w+gap;const X=p.n.hw||CW/2,Y=p.n.hh||CH/2;p.f[p.e]=v?[p.n.x+(p.s==="r"?X:-X),p.n.y+o]:[p.n.x+(dot?0:o),p.n.y+(p.s==="b"?Y:-Y)]}}
+ const nv={l:[-1,0],r:[1,0],t:[0,-1],b:[0,1]},boxes=ids.map(i=>{const X=(P[i].hw||CW/2)+3,Y=(P[i].hh||CH/2)+3;return[P[i].x-X,P[i].y-Y,P[i].x+X,P[i].y+Y]}),lab=[];
+ for(const i of ids)source(lc,i,P[i],boxes);
+ for(const f of fl){const u=nv[f.sa],v=nv[f.sb],hd=Math.max(9,f.w*.75+5),s=f.pa,z=[f.pb[0]+v[0]*3,f.pb[1]+v[1]*3],e=[z[0]+v[0]*hd,z[1]+v[1]*hd];
+  const via=!mvd()[f.a]&&!mvd()[f.b]&&A.via[f.a+"|"+f.b+"|"+f.t],d=Math.max(26,(u[0]?Math.abs(e[0]-s[0]):Math.abs(e[1]-s[1]))*.5);let path=`M${s}`;
+  if(via&&via.length&&f.sa==="r"){let[x,y]=s;for(const[vx,vy,vr]of via){const m=(x+vx)/2;path+=`C${m} ${y} ${m} ${vy} ${vx} ${vy}L${vr} ${vy}`;x=vr;y=vy}const m=(x+e[0])/2;path+=`C${m} ${y} ${m} ${e[1]} ${e}`}
+  else path+=`C${[s[0]+u[0]*d,s[1]+u[1]*d]} ${[e[0]+v[0]*d,e[1]+v[1]*d]} ${e}`;
+  const g=el("g",{class:"edge"},le),col=`var(--${f.t})`,hw=hd*.62+1;
+  el("path",{d:path,fill:"none",style:`stroke:${col}`,"stroke-width":f.w,"stroke-dasharray":TY[f.t][1]||null},g);
+  el("path",{d:`M${z}L${e[0]+v[1]*hw} ${e[1]+v[0]*hw}L${e[0]-v[1]*hw} ${e[1]-v[0]*hw}Z`,style:`fill:${col}`},g);
+  const pe=el("path",{class:"hit",d:path},g);wire(g,f);
+  const len=pe.getTotalLength(),at=t=>{const p=pe.getPointAtLength(len*t);return[p.x,p.y]};lab.push({f,at})}
+ for(const{f,at}of lab.sort((p,q)=>q.f.v-p.f.v)){const w=W(f.v).length*6.7+6;let ok=null;
+  for(let k=0;k<33;k++){const t=.5+(k%2?1:-1)*Math.ceil(k/2)*.024,[x,y]=at(t),b=[x-w/2-2,y-11,x+w/2+2,y+11];
+   if(!boxes.some(o=>b[0]<o[2]&&b[2]>o[0]&&b[1]<o[3]&&b[3]>o[1])){ok=[x,y];boxes.push(b);break}}
+  if(!ok)continue;
+  const g=el("g",{class:"lb"+(worst(parts(arrow(f,gross)))==="bad"?" bad":"")},ll);wire(g,f);
+  el("rect",{x:ok[0]-w/2,y:ok[1]-8,width:w,height:16},g);txt(g,"",ok[0],ok[1]+.5,W(f.v),"middle")}
+ for(const id of ids)(isDot(id)?dot:card)(lc,id,P[id]);
+ frame=e=>marquee(e,P);
+ rest()}
+function card(p,id,o){const k=shape(id),h=2*o.hh,x=o.x-CW/2,y=o.y-o.hh,b=k==="bnd",rx=b?o.hh:null,g=el("g",{class:"card "+k+(sel.has(id)?" sel":""),tabindex:0,role:"button","aria-pressed":sel.has(id),"aria-label":(b?"Boundary ":k==="region"?"Region ":"")+o.t+(temp(o)?", "+temp(o):"")},p),fill=`fill:${o.T!=null?heat(o.T):"var(--bar)"}`;g.dataset.id=id;
+ const c=o.as==="outside"&&!st.names[id]?o.t.lastIndexOf(", "):-1,T=temp(o);let t=o.t,u=o.s||"";
+ /* What is outside a wall: name of the wall, then "Ambient" or "Surroundings". */
+ if(c>0){u=t[c+2].toUpperCase()+t.slice(c+3);t=t.slice(0,c)}
+ if(o.grp)el("rect",{class:b?"bk":"bx",x:x+4,y:y-4,width:CW,height:h,rx,style:k==="region"?fill:null},g);
+ if(b){el("rect",{class:"bk",x,y,width:CW,height:h,rx},g);el("path",{d:`M${x+33} ${y}H${x+rx}a${rx} ${rx} 0 0 0 0 ${h}H${x+33}Z`,style:fill},g);el("path",{class:"ic",d:icon(id,x+19,o.y)},g);el("rect",{class:"bx",x,y,width:CW,height:h,rx},g);
+  txt(g,"t1",x+37,y+12,fitText(t,CW-49));if(T)txt(g,"t2",x+CW-10,y+27,T,"end");txt(g,"t3",x+37,y+27,fitText(u,CW-51-T.length*6.1,true))}
+ else{el("rect",{class:"bx",x,y,width:CW,height:h,style:k==="region"?fill:null},g);
+  txt(g,"t1",x+9,y+16,fitText(t,CW-(k==="region"?4:16)));if(T)txt(g,"t2",x+CW-9,y+34,T,"end");txt(g,"t3",x+9,y+34,fitText(u,CW-22-T.length*6.3,true))}
+ act(g,id);g.onpointerdown=e=>drag(e,id,o);badge(g,id,o)}
+/* Sign at the corner of a box: + opens a group, - closes the group of this box. */
+function badge(p,id,o){const g0=G(id),g1=!g0&&openOf(id);if(!g0&&!g1)return;const x=o.x+CW/2+(g0?4:0)-3,y=o.y-o.hh-(g0?4:0)+2,g=el("g",{class:"pm hit"},p),t=g0?"Show the boxes of "+g0.name:"Back into "+g1.name;
+ el("circle",{cx:x,cy:y,r:9},g);el("path",{d:`M${x-4.5} ${y}h9`+(g0?`M${x} ${y-4.5}v9`:"")},g);el("title",{},g).textContent=t;g.onpointerdown=e=>{e.stopPropagation()};g.onclick=e=>{e.stopPropagation();unfold((g0||g1).id,!!g0)}}
+/* Heat source above its box. The arrow has the same scale as the heat flows. A heat sink points away from the box. */
+function source(p,id,o,boxes){const v=srcW(id);if(!v)return;const a=Math.abs(v),x=isDot(id)?o.x:o.x-CW/2+24,y=o.y-o.hh-2,c=y-34,w=Math.max(2,a/MAXV*20),hd=Math.min(21,Math.max(9,w*.75+5)),hw=hd*.62+1,t=(v<0?"−":"")+W(a),tw=t.length*7.4+6,g=el("g",{class:"edge hs"+(v<0?" neg":"")},p),f="fill:var(--src)";
+ el("rect",{class:"hit",x:x-14,y:c-14,width:tw+32,height:28,style:"fill:transparent;stroke:none;pointer-events:all"},g);
+ if(v>0){el("rect",{x:x-w/2,y:c,width:w,height:y-hd-c+.5,style:f},g);el("path",{d:`M${x} ${y}l${-hw} ${-hd}h${2*hw}Z`,style:f},g)}
+ else{el("rect",{x:x-w/2,y:c+12+hd-.5,width:w,height:y-c-12-hd+.5,style:f},g);el("path",{d:`M${x} ${c+13}l${-hw} ${hd}h${2*hw}Z`,style:f},g)}
+ el("circle",{class:"dk",cx:x,cy:c,r:12},g);el("path",{class:"co",d:coil(x,c)},g);
+ el("rect",{class:"bg",x:x+16,y:c-9,width:tw,height:18},g);txt(g,"",x+19,c+.5,t);boxes.push([x-15,c-14,x+16+tw,y]);
+ wire(g,{a:id,b:id,t:"src",v:a},v>0?"Heat source":null,v>0?null:"Heat sink",v>0?"gen:"+id+id+"src":id+"snk:"+id+"src",{A:mem(id),t:"src"})}
+/* A region shown by its boundaries only: the point where their heat flows meet. Its name is in the tooltip. */
+function dot(p,id,o){const g=el("g",{class:"card dot"+(sel.has(id)?" sel":""),tabindex:0,role:"button","aria-pressed":sel.has(id),"aria-label":o.t},p);g.dataset.id=id;
+ el("rect",{x:o.x-18,y:o.y-o.hh-8,width:36,height:2*o.hh+16,fill:"transparent"},g);el("rect",{class:"bx",x:o.x-o.hw,y:o.y-o.hh,width:2*o.hw,height:2*o.hh,rx:o.hw},g);
+ act(g,id);g.onpointermove=e=>{if(!busy)tip(e,"<b>"+esc(o.t)+"</b>")};const out=g.onpointerleave;g.onpointerleave=()=>{tip();out()};g.onpointerdown=e=>{tip();drag(e,id,o)}}
+/* Cut in the middle: names often differ at the end. Full name in the tooltip and the panel. */
+function fitText(s,w,end){const n=Math.max(3,Math.floor(w/(end?5.9:7.2)));return s.length<=n?s:end?s.slice(0,n-1)+"…":s.slice(0,Math.ceil(n/2)-1)+"…"+s.slice(s.length-Math.floor(n/2))}
+function act(g,id){if(!isDot(id))el("title",{},g).textContent=info(id).t+(N[id]&&st.names[id]?" ("+N[id].t+")":"")+"\nDouble-click to rename";g.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();pick(id,e.shiftKey)}else if(e.key==="F2"){e.preventDefault();rename(id)}};
+ g.onpointerenter=()=>{if(!busy)focusOn([id])};g.onpointerleave=()=>{if(!busy)rest()}}
+function pt(e){const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return[p.x,p.y]}
+function track(mv,up){const end=e=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",end);removeEventListener("pointercancel",end);busy=false;up(e)};
+ busy=true;addEventListener("pointermove",mv);addEventListener("pointerup",end);addEventListener("pointercancel",end)}
+function drag(e,id,o){if(e.button)return;e.preventDefault();const a=pt(e),x=o.x,y=o.y;let moved=false;
+ track(v=>{const b=pt(v);if(!moved&&Math.hypot(v.clientX-e.clientX,v.clientY-e.clientY)<5)return;if(!moved){push();moved=true}held&&(held=[v.pointerId,v.clientX,v.clientY]);
+  mvd()[id]=[Math.max(CW/2+4,Math.min(VW-CW/2-8,x+b[0]-a[0])),Math.max(CH/2+(srcW(id)?SRC+4:8),Math.min(VH-CH/2-4,y+b[1]-a[1]))];stage()},
+  v=>{held=null;if(moved)render();else if(v.type==="pointerup")tap(id,v)});if(e.pointerType==="touch")held=[e.pointerId,e.clientX,e.clientY]}
+function marquee(e,P){const a=pt(e),r=el("rect",{class:"mq"},svg),add=e.shiftKey||multi;let b=a;
+ track(v=>{b=pt(v);r.setAttribute("x",Math.min(a[0],b[0]));r.setAttribute("y",Math.min(a[1],b[1]));r.setAttribute("width",Math.abs(b[0]-a[0]));r.setAttribute("height",Math.abs(b[1]-a[1]))},
+ ()=>{const wide=Math.hypot(b[0]-a[0],b[1]-a[1])>6;shut();if(!add||!wide&&!e.shiftKey)sel.clear();if(wide)for(const i in P)if(P[i].x>Math.min(a[0],b[0])&&P[i].x<Math.max(a[0],b[0])&&P[i].y>Math.min(a[1],b[1])&&P[i].y<Math.max(a[1],b[1]))sel.add(i);render()})}
+
+/* ---------- layout by position ----------
+   The regions are drawn as the boxes around them, seen along one axis. The scale changes along each axis so that thin parts stay
+   readable; the order and the contacts are kept. Each box is then put near its real place, where it hides the fewest arrows. */
+const AX={xz:[0,2,1],yz:[1,2,0],xy:[0,1,2]},XYZ="xyz",BOX=D.box||{},AT=D.at||{},HASPOS=REG.length>0&&REG.every(n=>BOX[n.id]&&BOX[n.id].every(v=>v!=null));
+/* First view: the one where the regions hide each other the least, then the one with the largest extents. */
+const XT=HASPOS?[0,1,2].map(a=>Math.max(...REG.map(n=>BOX[n.id][2*a+1]))-Math.min(...REG.map(n=>BOX[n.id][2*a]))):[],PLANES=HASPOS?Object.keys(AX).filter(k=>AX[k].slice(0,2).every(a=>XT[a]>1e-6*Math.max(...XT))):[];
+const LAY0=PLANES.length?PLANES.map(k=>{const[u,v]=AX[k],R=REG.map(n=>BOX[n.id]),cut=(p,q,a)=>Math.max(0,Math.min(p[2*a+1],q[2*a+1])-Math.max(p[2*a],q[2*a])),area=p=>(p[2*u+1]-p[2*u])*(p[2*v+1]-p[2*v])||1e-30,ext=a=>Math.max(...R.map(p=>p[2*a+1]))-Math.min(...R.map(p=>p[2*a]));let t=0;
+ for(let i=0;i<R.length;i++)for(let j=0;j<i;j++)t+=cut(R[i],R[j],u)*cut(R[i],R[j],v)/Math.min(area(R[i]),area(R[j]));return[k,Math.round(t*20),-ext(u)*ext(v)]}).sort((p,q)=>p[1]-q[1]||p[2]-q[2])[0][0]:"";
+const centre=r=>[0,1,2].map(a=>(BOX[r][2*a]+BOX[r][2*a+1])/2),siteOf=id=>AT[id]||AT[id.replace(/\/(ambient|surroundings)$/,"")]||null;
+function axis(a,size,least){const R=REG.map(n=>[BOX[n.id][2*a],BOX[n.id][2*a+1],least(n)]),all=R.flatMap(r=>r.slice(0,2)).sort((p,q)=>p-q),tot=all[all.length-1]-all[0]||1,b=[];
+ for(const v of all)if(!b.length||v-b[b.length-1]>.004*tot)b.push(v);if(b.length<2)b.push(b[0]+1);
+ const near=v=>b.reduce((k,x,i)=>Math.abs(x-v)<Math.abs(b[k]-v)?i:k,0),d=b.slice(1).map((v,i)=>Math.max(14,(v-b[i])/tot*size)),J=R.map(r=>{const i=near(r[0]);return[i,Math.max(i+1,near(r[1])),r[2]]}).filter(r=>r[1]<=d.length);
+ const grow=(i,j,w)=>{const sum=d.slice(i,j).reduce((t,v)=>t+v,0);if(sum<w)for(let k=i;k<j;k++)d[k]*=w/sum};for(const[i,j,w]of J.slice().sort((p,q)=>p[1]-p[0]-q[1]+q[0]))grow(i,j,w);
+ const at=()=>{const p=[0];for(const v of d)p.push(p[p.length-1]+v);return p};
+ return{grow:(k,f)=>{const[i,j]=J[k];for(let q=i;q<j;q++)d[q]*=f},span:()=>at()[d.length],f:v=>{const p=at();if(v<=b[0])return 0;for(let i=1;i<b.length;i++)if(v<=b[i])return p[i-1]+(v-b[i-1])/(b[i]-b[i-1])*d[i-1];return p[d.length]}}}
+function arrange(){const[ax,ay,az]=AX[st.lay],ids=shown(),fl=flows(false).filter(pass),lo=a=>Math.min(...REG.map(n=>BOX[n.id][2*a])),hi=a=>Math.max(...REG.map(n=>BOX[n.id][2*a+1])),ex=hi(ax)-lo(ax)||1,ey=hi(ay)-lo(ay)||1;
+ const X=axis(ax,760,()=>CW+70),Y=axis(ay,Math.max(300,Math.min(560,760*ey/ex)),n=>n.gen&&!hide.has("src")?160:112),flip=v=>-v,size=i=>({w:isDot(i)?12:CW,h:isDot(i)?Math.max(34,fl.reduce((t,f)=>t+(f.a===i||f.b===i?Math.max(9,f.v/MAXV*20)+4:0),0)):2*half(i),up:srcW(i)?SRC:0});
+ const place3=i=>{const m=mem(i).filter(x=>N[x].kind!=="rad"),q=m.map(x=>N[x].kind==="region"?centre(x):siteOf(x)||(N[x].reg?centre(N[x].reg):N[x].regs?centre(N[x].regs[0]):null)).filter(Boolean);return q.length?[0,1,2].map(a=>q.reduce((t,p)=>t+p[a],0)/q.length):[0,1,2].map(a=>(lo(a)+hi(a))/2)};
+ const out=i=>mem(i).every(x=>N[x].as==="outside"),P3={};for(const i of ids)P3[i]=place3(i);
+ /* Room for the boxes that belong inside each region. */
+ for(let k=0;k<3;k++)REG.forEach((n,j)=>{const b=BOX[n.id],w=X.f(b[2*ax+1])-X.f(b[2*ax]),h=Y.f(b[2*ay+1])-Y.f(b[2*ay]),c=ids.filter(i=>!out(i)&&P3[i][ax]>=b[2*ax]&&P3[i][ax]<=b[2*ax+1]&&P3[i][ay]>=b[2*ay]&&P3[i][ay]<=b[2*ay+1]).length,f=Math.sqrt(c*(CW+70)*(CH+52)/(w*h));if(f>1.001){X.grow(j,f);Y.grow(j,f)}});
+ const MW=X.span(),MH=Y.span(),px=v=>X.f(v),py=v=>MH-Y.f(v),rects=REG.map(n=>{const b=BOX[n.id];return{id:n.id,x:px(b[2*ax]),y:py(b[2*ay+1]),w:px(b[2*ax+1])-px(b[2*ax]),h:py(b[2*ay])-py(b[2*ay+1])}}),RB=Object.fromEntries(rects.map(r=>[r.id,r]));
+ const outs=ids.filter(out),slots=2*Math.floor((MH+80)/(BH+26))+2*Math.floor(MW/(CW+30)),rings=Math.max(1,Math.ceil(outs.length*1.6/Math.max(1,slots)));
+ const dz=hi(az)-lo(az)||1,A={},C={};
+ const strip=r=>{const o=[],gx=CW/2+64+r*(CW+40),gy=70+r*(BH+46);for(let k=-1;k<=9;k++)o.push([MW*k/8,-gy],[MW*k/8,MH+gy]);const n=Math.max(3,Math.round(MH/44));for(let k=0;k<=n;k++)o.push([-gx,MH*k/n],[MW+gx,MH*k/n]);return o};
+ for(const i of ids){const m=mem(i),rs=m.filter(x=>N[x].kind==="region"),p=P3[i],back=((p[az]-lo(az))/dz-.5)*(rs.length?0:1);let x=px(p[ax])+44*back,y=py(p[ay])-44*back;
+  if(rs.length){const q=rs.map(r=>RB[r]),c=q.length===1?[q[0].x+q[0].w/2,q[0].y+q[0].h/2]:[x,y];A[i]=c;C[i]=[c];const s=size(i);
+   for(const r of q){const w=Math.max(0,r.w-s.w-16),h=Math.max(0,r.h-s.h-s.up-16),nx=Math.min(9,1+Math.ceil(w/60)),ny=Math.min(7,1+Math.ceil(h/44));for(let u=0;u<nx;u++)for(let v=0;v<ny;v++)C[i].push([r.x+s.w/2+8+(nx>1?w*u/(nx-1):w/2),r.y+s.up+s.h/2+8+(ny>1?h*v/(ny-1):h/2)])}}
+  else if(out(i)){const t=.02;/* side of the model nearest to the surface, when the surface is on it */
+   const g=G(i)?null:p,dl=g?[(g[ax]-lo(ax))/ex,(hi(ax)-g[ax])/ex,(g[ay]-lo(ay))/ey,(hi(ay)-g[ay])/ey]:[1],k=dl.indexOf(Math.min(...dl)),on=dl[k]<t;
+   A[i]=on?[[-CW/2-64,y],[MW+CW/2+64,y],[x,MH+70],[x,-70]][k]:null;C[i]=[];for(let r=0;r<=rings;r++)C[i].push(...strip(r));if(A[i])C[i].unshift(A[i])}
+  else{const dl=[(p[ax]-lo(ax))/ex,(hi(ax)-p[ax])/ex,(p[ay]-lo(ay))/ey,(hi(ay)-p[ay])/ey],k=dl.indexOf(Math.min(...dl)),edge=dl[k]<.02&&!G(i)&&N[i].kind!=="wall";
+   if(edge){const sx=[-CW/2-50,MW+CW/2+50][k];A[i]=k<2?[sx,y]:[x,k===2?MH+64:-64];C[i]=[A[i]];for(const d of[-3,-2,-1,1,2,3])C[i].push(k<2?[sx,y+d*(BH+14)]:[x+d*(CW/2+20),A[i][1]])}
+   else{A[i]=[x,y];C[i]=[];for(let u=-3;u<=3;u++)for(let v=-4;v<=4;v++)C[i].push([x+u*(CW/2+14),y+v*(BH*.75+8)]);C[i]=C[i].filter(([a,b])=>a>-CW/2-60&&a<MW+CW/2+60&&b>-60&&b<MH+60);if(!C[i].length)C[i]=[A[i]]}}}
+ const Z={},S={};for(const i of ids){S[i]=size(i);Z[i]=A[i]||C[i][0]}
+ const gapX=26,gapY=20,box=(i,p)=>[p[0]-S[i].w/2,p[1]-S[i].h/2-S[i].up,p[0]+(S[i].up&&isDot(i)?92:S[i].w/2),p[1]+S[i].h/2],hitBox=(p,q,b)=>{let t0=0,t1=1;const d=[q[0]-p[0],q[1]-p[1]];for(let a=0;a<2;a++){if(Math.abs(d[a])<1e-6){if(p[a]<b[a]||p[a]>b[a+2])return 0;continue}let u=(b[a]-p[a])/d[a],v=(b[a+2]-p[a])/d[a];if(u>v)[u,v]=[v,u];t0=Math.max(t0,u);t1=Math.min(t1,v);if(t0>=t1)return 0}return t1-t0>0?1:0};
+ const side4=(p,q,r,s)=>{const c=(a,b,d)=>(b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]);return c(p,q,r)*c(p,q,s)<0&&c(r,s,p)*c(r,s,q)<0},E=fl.map(f=>({a:f.a,b:f.b,w:.35+f.v/MAXV})).filter(e=>S[e.a]&&S[e.b]),few=E.length<160;
+ const cost=(i,p)=>{let t=A[i]?.35*Math.hypot(p[0]-A[i][0],p[1]-A[i][1]):0;const b=box(i,p);
+  if(!out(i)&&!isDot(i)){const c=mem(i);for(const r of rects)if(!c.includes(r.id)&&N[c[0]].kind==="region"){const own=RB[c[0]];if(own&&r.w*r.h<own.w*own.h*.95&&b[0]<r.x+r.w+6&&b[2]>r.x-6&&b[1]<r.y+r.h+6&&b[3]>r.y-6)t+=420}}
+  for(const j of ids)if(j!==i){const c=box(j,Z[j]),u=Math.min(b[2],c[2])-Math.max(b[0],c[0])+gapX,v=Math.min(b[3],c[3])-Math.max(b[1],c[1])+gapY;if(u>0&&v>0)t+=900+9*Math.min(u,v)}
+  for(const e of E){const m=e.a===i||e.b===i;if(m){const q=Z[e.a===i?e.b:e.a];t+=e.w*.16*Math.hypot(p[0]-q[0],p[1]-q[1]);for(const j of ids)if(j!==e.a&&j!==e.b&&hitBox(p,q,box(j,Z[j])))t+=130*e.w+50;if(few)for(const g of E)if(g!==e&&g.a!==e.a&&g.b!==e.b&&g.a!==e.b&&g.b!==e.a&&side4(p,q,Z[g.a],Z[g.b]))t+=22}
+   else if(hitBox(Z[e.a],Z[e.b],b))t+=130*e.w+50}
+  return t};
+ const rank=i=>shape(i)==="region"?0:out(i)?2:1,order=ids.slice().sort((p,q)=>rank(p)-rank(q));
+ for(let k=0;k<5;k++){let ch=false;for(const i of order){let best=cost(i,Z[i]),at=Z[i];for(const c of C[i]){const t=cost(i,c);if(t<best-.5){best=t;at=c}}if(at!==Z[i]){Z[i]=at;ch=true}}if(!ch)break}
+ /* Boxes that still touch are moved apart. */
+ for(let k=0;k<200;k++){let any=false;for(let u=0;u<ids.length;u++)for(let v=0;v<u;v++){const i=ids[u],j=ids[v],a=box(i,Z[i]),b=box(j,Z[j]),ox=Math.min(a[2],b[2])-Math.max(a[0],b[0])+12,oy=Math.min(a[3],b[3])-Math.max(a[1],b[1])+10;if(ox<=0||oy<=0)continue;any=true;
+  if(ox<oy){const d=(Z[i][0]>=Z[j][0]?1:-1)*(ox/2+1);Z[i]=[Z[i][0]+d,Z[i][1]];Z[j]=[Z[j][0]-d,Z[j][1]]}else{const d=(Z[i][1]>=Z[j][1]?1:-1)*(oy/2+1);Z[i]=[Z[i][0],Z[i][1]+d];Z[j]=[Z[j][0],Z[j][1]-d]}}if(!any)break}
+ const bs=ids.map(i=>box(i,Z[i])).concat(rects.map(r=>[r.x,r.y,r.x+r.w,r.y+r.h])),x0=Math.min(...bs.map(b=>b[0]))-24,y0=Math.min(...bs.map(b=>b[1]))-20,r={w:Math.max(...bs.map(b=>b[2]))-x0+28,h:Math.max(...bs.map(b=>b[3]))-y0+62,via:{},rects:rects.map(q=>({...q,x:q.x-x0,y:q.y-y0})).sort((p,q)=>q.w*q.h-p.w*p.h)};
+ for(const i of ids)r[i]=[Z[i][0]-x0,Z[i][1]-y0];return r}
+/* Regions at their place, in the colour of their temperature, and the axes of the view. */
+function ground(p,A){const g=el("g",{},p);for(const r of A.rects)el("rect",{class:"rg0",x:r.x,y:r.y,width:r.w,height:r.h,style:`fill:${N[r.id].T!=null?heat(N[r.id].T):"var(--bar)"}`},g);
+ const a=el("g",{class:"axs"},p),y=A.h-16,[u,v]=AX[st.lay];el("line",{x1:20,y1:y,x2:44,y2:y},a);el("line",{x1:20,y1:y,x2:20,y2:y-24},a);txt(a,"",49,y,XYZ[u]);txt(a,"",17,y-31,XYZ[v]);txt(a,"",70,y,"Regions at their place in the model, not to scale")}
+
+/* ---------- layout: columns by flow direction, dummy items on long links, relaxed positions.
+   Sankey: item height from the flow. Map: cards of one size; cached until groups or filters change. */
+let autoKey="",autoRes=null;
+function auto(){const key=JSON.stringify([st.groups,st.lv,st.rad,st.lay,[...hide],lim]);if(key===autoKey)return autoRes;autoKey=key;autoRes={};if(st.lay)return autoRes=arrange();
+ const L=layout(true),r={w:L.w,h:L.h,via:{}};for(const i of Object.values(L.It))r[i.id]=[i.x+CW/2,i.y+(i.h+i.s)/2];
+ for(const l of L.lk)if(!l.back&&l.ch.length>2)r.via[l.a+"|"+l.b+"|"+l.t]=l.ch.slice(1,-1).map(d=>[d.x,d.y+d.h/2,d.x+d.w]);return autoRes=r}
+function layout(map){
+ const lk=flows(false).filter(pass).map(f=>({...f}));
+ if(!map)for(const id of shown()){const b=balance([id]),t=G(id)?G(id).name:N[id].t;
+  if(b.reg&&b.gen>=EPS&&!hide.has("src")&&b.gen>=lim)lk.push({a:"gen:"+id,b:id,t:"src",v:b.gen,from:"Source in "+t});
+  if(b.reg&&b.gen<=-EPS&&!hide.has("src")&&-b.gen>=lim)lk.push({a:id,b:"snk:"+id,t:"src",v:-b.gen});
+  if(b.reg&&b.sup>=EPS)lk.push({a:"sup:"+id,b:id,t:"air",v:b.sup,from:"Boundaries in "+t});
+  if(b.reg&&b.sup<=-EPS)lk.push({a:id,b:"rem:"+id,t:"air",v:-b.sup})}
+ const id=[...new Set((map&&!lim&&!hide.size?shown():[]).concat(lk.flatMap(l=>[l.a,l.b])))],O={},I={};id.forEach(i=>{O[i]=[];I[i]=[]});lk.forEach(l=>{O[l.a].push(l);I[l.b].push(l)});
+ const c={};const dfs=n=>{c[n]=1;for(const l of O[n].slice().sort((p,q)=>q.v-p.v)){if(c[l.b]===1)l.back=true;else if(!c[l.b])dfs(l.b)}c[n]=2};
+ id.slice().sort((p,q)=>I[p].length-I[q].length).forEach(n=>c[n]||dfs(n));
+ const fw=lk.filter(l=>!l.back),rk={};id.forEach(i=>rk[i]=0);
+ for(let k=0;k<id.length;k++)for(const l of fw)rk[l.b]=Math.max(rk[l.b],rk[l.a]+1);
+ const mx=Math.max(1,...Object.values(rk));
+ id.forEach(i=>{const o=fw.filter(l=>l.a===i),n=fw.filter(l=>l.b===i);if(!o.length){if(n.length&&!map)rk[i]=mx}else if(!n.length)rk[i]=Math.min(...o.map(l=>rk[l.b]))-1});
+ const cols=Array.from({length:mx+1},()=>[]),It={};
+ id.forEach(i=>{const s=L=>L.reduce((t,l)=>t+l.v,0);cols[rk[i]].push(It[i]={id:i,v:Math.max(s(O[i]),s(I[i])),r:rk[i],nb:[]})});
+ for(const l of fw){l.ch=[It[l.a]];for(let r=rk[l.a]+1;r<rk[l.b];r++){const d={d:1,v:l.v,r,nb:[]};cols[r].push(d);l.ch.push(d)}l.ch.push(It[l.b]);
+  for(let k=1;k<l.ch.length;k++){l.ch[k-1].nb.push([l.ch[k],l.v]);l.ch[k].nb.push([l.ch[k-1],l.v])}}
+ const full=cols.filter(q=>q.length),pad=map?34:26,hm=i=>i.d?12:(i.s=srcW(i.id)?SRC:0)+(isDot(i.id)?Math.max(34,...[O,I].map(q=>q[i.id].reduce((t,l)=>t+Math.max(9,l.v/MAXV*20)+4,0))):2*half(i.id)),most=Math.max(1,...full.map(q=>q.length)),cw=cols.map(q=>q.some(i=>!i.d&&(!isDot(i.id)||map&&srcW(i.id)))?CW:14),gp=cw.slice(1).map((c,r)=>(c<CW||cw[r]<CW?68:112)*(mx>4?.8:1)),sumOf=L=>L.reduce((t,v)=>t+v,0),gs=Math.max(1,(840-sumOf(cw))/Math.max(1,sumOf(gp))),w=map?60+sumOf(cw)+gs*sumOf(gp):Math.max(1120,390+mx*230);
+ const h=map?Math.max(430,70+Math.max(...full.map(q=>q.reduce((s,i)=>s+hm(i)+pad,0)))):Math.max(630,(most-1)*pad+320),top=map?44:26,bot=h-(map?16:lk.some(l=>l.back)?86:22);
+ const ky=map?0:Math.min(...full.map(q=>(bot-top-pad*(q.length-1))/q.reduce((s,i)=>s+i.v,0)));
+ const side=f=>Math.max(120,...all0.filter(f).map(i=>{const k=/^(gen|snk|sup|rem):/.exec(i.id),n=k?(/gen|snk/.test(k[1])?"Heat source":"Boundaries"):info(i.id).t;return(/gen|snk/.test(k&&k[1])?36:9)+Math.min(168,n.length*6.6)+W(i.v).length*6.4+14})),all0=map?[]:cols.flat().filter(i=>!i.d);
+ const x0=map?30:side(i=>i.r===0),x1=map?w-30-CW:w-14-side(i=>i.r===mx);
+ cols.forEach((q,r)=>q.forEach(i=>{i.h=map?hm(i):Math.max(3,i.v*ky);i.x=map?x0+sumOf(cw.slice(0,r))+gs*sumOf(gp.slice(0,r))-(i.d?0:(CW-cw[r])/2):x0+(x1-x0)*r/mx;i.w=cw[r]}));
+ const settle=q=>{q.sort((a,b)=>a.y+a.h/2-b.y-b.h/2);let y=top;for(const i of q){if(i.y<y)i.y=y;y=i.y+i.h+pad}y=bot;for(const i of q.slice().reverse()){if(i.y+i.h>y)i.y=y-i.h;y=i.y-pad}};
+ const all=cols.flat(),seg=[];fw.forEach(l=>{for(let k=1;k<l.ch.length;k++)seg.push([l.ch[k-1],l.ch[k],l.v])});
+ const tv=Math.max(1e-30,...seg.map(q=>q[2])),c2=i=>i.y+i.h/2,cost=()=>{let t=0;for(let i=0;i<seg.length;i++){const[a,b,v]=seg[i];t+=(map?.4:v/tv)*Math.abs(c2(a)-c2(b))/100;
+  for(let j=0;j<i;j++){const[p,q,z]=seg[j];if(p.r===a.r&&(c2(a)-c2(p))*(c2(b)-c2(q))<0)t+=1+3*Math.min(v,z)/tv}}return t};
+ let rnd=7,best=1/0,keep=all.map(()=>top);const rand=()=>(rnd=rnd*16807%2147483647)/2147483647,runs=Math.max(4,Math.min(60,Math.round(4e5/(1+seg.length*seg.length))));
+ for(let run=0;run<runs;run++){cols.forEach(q=>{let y=top;if(run)for(let i=q.length-1;i>0;i--){const j=Math.floor(rand()*(i+1));[q[i],q[j]]=[q[j],q[i]]};q.forEach(i=>{i.y=y;y+=i.h+pad})});
+ for(let k=0;k<90;k++){const al=k<40?1:.5,ord=k%2?cols:cols.slice().reverse();
+  for(const q of ord){for(const i of q){const n=i.nb.filter(([o])=>k>=60||(k%2?o.r<i.r:o.r>i.r));if(n.length){const wt=n.reduce((s,z)=>s+z[1],0),m=n.reduce((s,z)=>s+(z[0].y+z[0].h/2)*z[1],0)/wt;i.y+=(m-i.h/2-i.y)*al}}settle(q)}}
+  const t=cost();if(t<best){best=t;keep=all.map(i=>i.y)}}
+ all.forEach((i,k)=>i.y=keep[k]);
+ return{lk,It,ky,bot,mx,w,h}}
+function drawSankey(host){
+ const L=layout(false);VW=L.w;VH=L.h;
+ svg=el("svg",{viewBox:`0 0 ${VW} ${VH}`,class:"sk",role:"group","aria-label":"Sankey graph of net heat flows"},host);
+ const nw=14,le=el("g",{},svg),ln=el("g",{},svg),mid=i=>i.y+i.h/2;
+ for(const i of Object.values(L.It)){
+  const o=L.lk.filter(l=>l.a===i.id).sort((a,b)=>(a.back?1e6:mid(a.ch[1]))-(b.back?1e6:mid(b.ch[1]))),n=L.lk.filter(l=>l.b===i.id).sort((a,b)=>(a.back?1e6:mid(a.ch[a.ch.length-2]))-(b.back?1e6:mid(b.ch[b.ch.length-2])));
+  let y=i.y;for(const l of o){l.y0=y+l.v*L.ky/2;y+=l.v*L.ky}y=i.y;for(const l of n){l.y1=y+l.v*L.ky/2;y+=l.v*L.ky}}
+ let bk=0;
+ for(const l of L.lk.sort((a,b)=>b.v-a.v)){const w=Math.max(1.5,l.v*L.ky),a=L.It[l.a],b=L.It[l.b];let d,ar=null;
+  if(l.back){const yb=L.bot+26+14*bk++,xa=a.x+nw,xb=b.x;d=`M${xa} ${l.y0}C${xa+60} ${l.y0} ${xa+60} ${yb} ${xa} ${yb}L${xb} ${yb}C${xb-60} ${yb} ${xb-60} ${l.y1} ${xb} ${l.y1}`}
+  else{let x=a.x+nw,y=l.y0;d=`M${x} ${y}`;l.ch.slice(1).forEach((i,k,q)=>{const e=k===q.length-1,yy=e?l.y1:mid(i),m=(x+i.x)/2;d+=`C${m} ${y} ${m} ${yy} ${i.x} ${yy}`;if(!e)d+=`L${i.x+nw} ${yy}`;x=i.x+nw;y=yy});
+   let up=`M${a.x+nw} ${l.y0-w/2}`,dn="";x=a.x+nw;y=l.y0;l.ch.slice(1).forEach((i,k,q)=>{const e=k===q.length-1,yy=e?l.y1:mid(i),m=(x+i.x)/2,x2=i.x+nw;up+=`C${m} ${y-w/2} ${m} ${yy-w/2} ${i.x} ${yy-w/2}`;dn=`C${m} ${yy+w/2} ${m} ${y+w/2} ${x} ${y+w/2}`+dn;if(!e){up+=`L${x2} ${yy-w/2}`;dn=`L${i.x} ${yy+w/2}`+dn}else dn=`L${i.x} ${yy+w/2}`+dn;x=x2;y=yy});ar=up+dn+"Z"}
+  const g=el("g",{class:"edge"},le);el("path",ar?{class:"f",d:ar,style:`fill:var(--${l.t})`}:{class:"f",d,fill:"none",style:`stroke:var(--${l.t})`,"stroke-width":w},g);const h=el("path",{class:"hit",d},g);h.style.strokeWidth=Math.max(10,w);wire2(g,l)}
+ for(const i of Object.values(L.It)){const stub=STUB.test(i.id),real=stub?i.id.slice(4):i.id,o=info(real),hs=stub&&/^(gen|snk)/.test(i.id),g=el("g",{class:"card "+(stub?"stub":isDot(real)?"":shape(real))+(sel.has(real)&&!stub?" sel":""),tabindex:stub?null:0,role:stub?null:"button"},ln);
+  el("rect",{x:i.x-6,y:i.y-6,width:nw+12,height:i.h+12,fill:"transparent"},g);
+  el("rect",{class:"nb",x:i.x,y:i.y,width:nw,height:i.h,rx:2,style:stub?`fill:var(--${hs?"src":"air"})`:isDot(real)?"fill:var(--line2);stroke:none":null},g);
+  const nm=i.id.startsWith("gen:")?"Heat source":i.id.startsWith("snk:")?"Heat sink":i.id.startsWith("sup:")?"Boundaries":i.id.startsWith("rem:")?"Boundaries":fitText(o.t,168),left=i.r===0||(stub&&i.r<L.mx),x=left?i.x-(hs?36:9):i.x+nw+(hs?36:9);
+  if(hs){const q=el("g",{class:"hs"+(i.id.startsWith("snk:")?" neg":"")},g),cx=left?i.x-19:i.x+nw+19;el("circle",{class:"dk",cx,cy:mid(i),r:12},q);el("path",{class:"co",d:coil(cx,mid(i))},q)}
+  if(stub||!isDot(real)){const t=txt(g,"t1",x,mid(i),nm+" ",left?"end":"start"),s=el("tspan",{style:"font-weight:normal"},t);s.textContent=W(i.v)}else{g.onpointermove=e=>{if(!busy)tip(e,"<b>"+esc(o.t)+"</b>")}}
+  if(!stub){g.setAttribute("aria-label",o.t+", "+W(i.v));act(g,real);if(isDot(real)){const out=g.onpointerleave;g.onpointerleave=()=>{tip();out()}}g.onclick=e=>tap(real,e)}}
+ rest()}
+function wire2(g,l){const a=STUB.test(l.a)?l.a.slice(4):l.a,b=STUB.test(l.b)?l.b.slice(4):l.b,st=a===b;wire(g,{a,b,t:l.t,v:l.v},l.from,l.b.startsWith("snk:")?"heat sink":STUB.test(l.b)?"boundaries inside":"",l.a+l.b+l.t,st&&l.t!=="src"?{A:mem(a),sup:true,t:"air"}:arrow({a,b,t:l.t}))}
+
+const STUB=/^(gen|snk|sup|rem):/;
+
+/* ---------- table ---------- */
+function allFlows(){const f=flows(true);for(const id of shown()){const i=info(id);if(i.gen>=EPS)f.push({a:null,b:id,t:"src",v:i.gen,r:"Volume source"});if(i.gen<=-EPS)f.push({a:id,b:null,t:"src",v:-i.gen,r:"Volume source"})}return f.sort((a,b)=>b.v-a.v)}
+function drawTable(host){svg=null;const f=allFlows().filter(pass);
+ host.innerHTML=`<div class="tw"><table><thead><tr><th>From</th><th>To</th><th>Type</th><th class="v">${UN}</th><th>Formula</th><th class="v">Second calculation, ${UN}</th></tr></thead><tbody>${f.map((r,i)=>{const q=parts(arrow(r,true)),w=q.map(x=>[x,aud(x)]),all=w.every(([,a])=>a&&a.rows.length),z=all&&w.reduce((t,[,a])=>t+Math.abs(a.rows[0].v),0);
+  return`<tr data-s="${esc(sig(arrow(r,true)))}" data-i="${i}" tabindex="0"><td>${r.a?esc(info(r.a).t):"Heat source"}</td><td>${r.b?esc(info(r.b).t):"Heat sink"}</td><td>${key(r.t)}${TY[r.t][0]}</td><td class="v">${U(r.v)}</td><td>${brief(q)}</td><td class="v${worst(q)==="bad"?" bad":""}">${all?U(z):"none"}</td></tr>`}).join("")}</tbody></table></div>`;
+ rowsOn(host,"tr[data-i]",t=>openArrow(arrow(f[+t.dataset.i],true)));mark()}
+
+/* ---------- heat balance sheet ---------- */
+function sheet(b,ids){const all=b.rows.slice(),ms=ids.flatMap(mem);if(Math.abs(b.gen)>=EPS)all.push({o:null,t:"src",v:b.gen,n:b.gen>0?"Generated inside":"Absorbed inside"});if(Math.abs(b.sup)>=EPS)all.push({o:null,t:"air",v:b.sup,n:"Boundaries inside"});
+ const sum=L=>L.reduce((s,r)=>s+Math.abs(r.v),0),share=(v,t)=>t>0?(v/t<.0005?"&lt;0.1":(v/t*100).toFixed(v/t<.0995?1:0)):"",line=t=>r=>{RP.push(r.t==="src"?{A:ms,t:"src"}:r.n?{A:ms,sup:true,t:"air"}:r.v>0?{A:mem(r.o),B:ms,t:r.t}:{A:ms,B:mem(r.o),t:r.t});return{a:`data-r="${RP.length-1}" tabindex="0"`,c:[esc(r.n||info(r.o).t),typ(r.t,r.t==="src"?(r.v>0?"":"Heat sink"):r.n?"Net":""),U(r.v),share(Math.abs(r.v),t)]}};
+ const ins=all.filter(r=>r.v>0).sort((x,y)=>y.v-x.v),outs=all.filter(r=>r.v<0).sort((x,y)=>x.v-y.v),part=(t,c,L)=>L.length?`<h3>${t}</h3>${gt([c,"Type",">"+UN,">%"],[...L.map(line(sum(L))),{k:"tot",c:["Total","",U(sum(L)),"100"]}],"fl")}`:"";
+ const p=b.thru>EPS?Math.abs(b.tot)/b.thru*100:0,open=Math.abs(b.tot)>=EPS&&p>1,bad=open&&b.reg&&!D.transient;
+ const last=!b.reg?[b.tot>=0?"Net heat received":"Net heat given",U(b.tot),""]:[D.transient?"Stored (in \u2212 out)":"Difference (in \u2212 out)",V(b.tot),p.toFixed(p<10?1:0)];
+ return`<h3>Heat balance</h3>${gt(["Quantity",">"+UN,">%"],[["Heat in",U(sum(ins)),b.reg?"100":""],["Heat out",U(sum(outs)),b.reg?share(sum(outs),b.thru):""],{k:"tot"+(bad?" bad":""),c:last}],"fl")}${bad?`<p class="bad">Heat in and heat out differ by more than 1 %. The case may not be converged, or a heat source is not read.</p>`:""}${part("Heat in","From",ins)}${part("Heat out","To",outs)}`}
+const wholeSheet=r=>{const sv=[st.groups,st.lv];st.groups=[];st.lv={};const h=sheet(balance(r),r);[st.groups,st.lv]=sv;return h};
+/* The heat carried by a fluid depends on the reference temperature unless the mass flows cancel. */
+function massNote(ms){const m=ms.map(i=>N[i].m).filter(x=>x!=null);if(m.length<2||ms.some(i=>N[i].kind!=="bc"))return"";const s=m.reduce((a,b)=>a+b,0),k=Math.max(...m.map(Math.abs));
+ return Math.abs(s)<=.01*k?`<p class="dim">The same mass flow goes in and out, so this is the heat added in between.</p>`:`<p>Mass flows in and out differ by ${Math.abs(s).toPrecision(3)} kg/s, so this value depends on the ${D.tref} \u00b0C reference.</p>`}
+/* Properties of one box. */
+const kindOf=id=>{const n=N[id];return n.kind==="region"?(n.solid?"Solid region":"Fluid region"):n.kind==="rad"?"Radiation exchange":n.s==="Interface"||n.id.startsWith("interface/")?"Interface":n.as==="flow"?(n.m<0?"Flow out":"Flow in"):n.as==="outside"?(/ambient$/.test(id)?"Ambient":"Surroundings"):"Wall"},coef=n=>/^h = (\S+) (.+)$/.exec(n.s||"");
+function props(id){const n=N[id],r=[["Type",kindOf(id),""]],h=coef(n);if(st.names[id])r.push(["Name in the simulation",esc(n.t),""]);if(n.reg&&N[n.reg])r.push(["Region",esc(name(n.reg)),""]);if(n.regs&&n.regs.length)r.push([n.regs.length>1?"Regions":"Region",n.regs.map(x=>esc(name(x))).join(", "),""]);if(n.opt)r.push(["Condition",esc(n.opt),""]);
+ if(n.T!=null)r.push([n.as==="outside"?"Temperature":"Mean temperature",dg(n.T),"\u00b0C"]);if(h)r.push(["Heat transfer coefficient",esc(h[1]),esc(h[2])]);if(n.m!=null)r.push(["Mass flow",num(Math.abs(n.m),4),"kg/s"]);if(n.gen)r.push([n.gen>0?"Heat source":"Heat sink",U(n.gen),UN]);return`<h3>Properties</h3>${gt(["Property","Value","Unit"],r,"pr")}`}
+const parts2=(L,t)=>`<h3>${t}</h3>${gt(["Name","Type",">\u00b0C"],L.map(i=>{const g=G(i),o=info(i);return{a:g?"":`data-go="${esc(i)}" tabindex="0"`,c:[esc(g?g.name:name(i)),g?"Group of "+mem(i).length:kindOf(i),o.Tr?dg(o.Tr[0])+" to "+dg(o.Tr[1]):deg(o.T)]}}))}`;
+/* Regions and boundary conditions of the model. */
+const regionTable=()=>`<h3>Regions</h3>${gt(["Region","Type",">Mean \u00b0C",">Source, "+UN],REG.map(n=>({a:`data-go="${esc(n.id)}" tabindex="0"`,c:[esc(name(n.id)),n.solid?"Solid":"Fluid",deg(n.T),n.gen?V(n.gen):""]})))}`;
+function bcTable(){const by=new Map();for(const n of D.nodes)if((n.kind==="bc"||n.kind==="wall")&&n.opt){const k=n.id.replace(/\/(ambient|surroundings)$/,""),r=n.reg||"";if(!by.has(r))by.set(r,new Map());const m=by.get(r);if(!m.has(k))m.set(k,[]);m.get(k).push(n)}if(!by.size)return"";
+ const rows=[];for(const[r,m]of by){rows.push(r&&N[r]?esc(name(r)):"Between regions");for(const[k,L]of m){const w=L.find(n=>n.id===k),n=w||L[0],a=L.find(x=>coef(x)),e=L.find(x=>x!==a&&x.as==="outside"&&x.T!=null),set=[];let t=w?name(k):N[k]&&N[k].face?name(k):name(n.id).replace(/, [^,]*$/,"");if(r&&N[r]&&t.startsWith(N[r].t+": "))t=t.slice(N[r].t.length+2);
+   if(a)set.push(`<i>h</i> = ${esc(coef(a)[1])} ${esc(coef(a)[2])}`,a.T!=null?`ambient ${dg(a.T)} \u00b0C`:"");if(e)set.push(`surroundings ${dg(e.T)} \u00b0C`);if(n.m!=null)set.push(num(Math.abs(n.m),4)+" kg/s");const T=w?w.T:N[k]&&N[k].face?N[k].T:null;rows.push([esc(t),esc(n.opt),{k:"nw",h:set.filter(Boolean).join("<br>")},deg(T)])}}
+ return`<h3>Boundary conditions</h3>${gt(["Boundary","Condition","Setting",">Mean \u00b0C"],rows)}`}
+function side(){const a=$("side"),ids=[...sel],f=document.activeElement&&document.activeElement.id;RP=[];if(pk&&arrowSide(a))return;
+ if(!ids.length){const c=checks(),bad=/class="bad"/.test(c);
+  a.innerHTML=`<h2>Whole model</h2>${bad?c:""}${wholeSheet(Object.keys(N).filter(x=>N[x].kind!=="bc"))}
+  ${F0.some(f=>f[2]==="air")?`<p class="dim">Heat carried by the fluid is counted from ${D.tref} \u00b0C.</p>`:""}
+  ${regionTable()}${bcTable()}${bad?"":c}
+  ${D.notes.length?`<h3>Notes</h3>${D.notes.map(n=>`<p>${esc(n)}</p>`).join("")}`:""}`}
+ else{const b=balance(ids),one=ids.length===1,id=ids[0],o=info(id),g=one&&G(id),ms=ids.flatMap(mem);
+  a.innerHTML=`<div class="hd2"><h2>${one?esc(o.t):ids.length+" boxes"}</h2>${one?`<button class="lnk" id="a-ren" type="button">Rename</button>`:""}</div>
+  ${one&&!g?regsOf(id).map(lvSeg).join("")+props(id):""}${sheet(b,ids)}${massNote(ms)}${one&&!g?"":parts2(g?ms:ids,g?"Boxes in this group":"Selected boxes")}
+  <div class="acts">${one?"":`<button class="btn" id="a-grp" type="button">Group</button>`}${g?`<button class="btn" id="a-open" type="button">Show its boxes</button>`:""}${one&&!g&&openOf(id)?`<button class="btn" id="a-shut" type="button">Back into ${esc(openOf(id).name)}</button>`:""}${ids.some(i=>G(i)&&G(i).p!==SG)?`<button class="btn" id="a-ung" type="button">Ungroup</button>`:""}<button class="btn" id="a-clr" type="button">Whole model</button></div>`}
+ const on=(i,fn)=>{const x=$(i);if(x)x.onclick=fn};
+ rowsOn(a,"[data-r]",r=>openArrow(RP[+r.dataset.r]));
+ rowsOn(a,"[data-go]",r=>{const i=r.dataset.go,g=openOf(i)?null:st.groups.find(g=>holds(g,i));if(g){shut();push();g.open=true}if(!shown().includes(owner(i)))return;shut();sel=new Set([owner(i)]);render();if(svg)reveal(svg.querySelector(`[data-id="${CSS.escape(owner(i))}"]`));a.scrollTop=0});
+ rowsOn(a,"[data-bad]",r=>{const x=BAD[+r.dataset.bad];if(!x.n&&!used0(x.i)){push();st.rad="box";render()}openArrow(x.n?{A:[x.n],t:"src"}:{A:[F0[x.i][0]],B:[F0[x.i][1]],t:F0[x.i][2],f:x.i})});
+a.querySelectorAll("[data-lv]").forEach(x=>x.onclick=()=>{const id=ids[0],k=x.id;setLv([x.dataset.r],+x.dataset.lv);sel=new Set([N[id]&&live().includes(id)?owner(id):x.dataset.r]);render();if($(k))$(k).focus()});
+ on("a-ren",()=>renameHere(ids[0]));on("a-grp",()=>group([...sel]));on("a-ung",ungroup);on("a-open",()=>unfold(ids[0],true));on("a-shut",()=>unfold(openOf(ids[0]).id,false));on("a-clr",()=>{sel.clear();render()});
+ if(f&&$(f)&&a.contains($(f)))$(f).focus()}
+
+/* ---------- level of the regions ---------- */
+const LV=["","Region only","Region and boundaries","Boundaries only"];
+const regsOf=id=>N[id].kind==="region"?[id]:(N[id].regs||[N[id].reg]).filter(r=>N[r]);
+function setLv(ids,v){shut();push();const l={...st.lv};for(const r of ids)v===2?delete l[r]:l[r]=v;st.lv=l}
+const lvSeg=r=>`<div class="lv"><span>Show ${esc(name(r))}</span><div class="seg" role="group" aria-label="Show ${esc(name(r))}">${[1,2,3].map(v=>`<button type="button" id="lv${v}-${REG.findIndex(x=>x.id===r)}" data-r="${esc(r)}" data-lv="${v}" aria-pressed="${lv(r)===v}" title="${LV[v]}">${["","Region","Both","Boundaries"][v]}</button>`).join("")}</div></div>`;
+/* List of the regions under the toolbar button. The first lines set several regions at once. */
+function regList(on){const p=$("regs"),b=$("rg"),f=document.activeElement&&document.activeElement.id;p.hidden=!on;b.setAttribute("aria-expanded",on);if(!on)return;
+ const so=REG.filter(n=>n.solid),fl=REG.filter(n=>!n.solid),L=[["All regions",REG],...(so.length&&fl.length?[["Solid regions",so],["Fluid regions",fl]]:[])].map(([t,m])=>[t,m.map(n=>n.id)]),k=L.length;for(const n of REG)L.push([name(n.id),[n.id]]);
+ p.innerHTML=`<table><thead><tr><th>Show</th>${[1,2,3].map(v=>`<th>${LV[v]}</th>`).join("")}</tr></thead><tbody>${L.map(([t,m],i)=>`<tr${i===k-1?' class="cut"':""}><td>${esc(t)}</td>${[1,2,3].map(v=>`<td><input type="radio" name="rl${i}" id="rl${i}-${v}" data-i="${i}" data-v="${v}" aria-label="${esc(t)}: ${LV[v]}"${m.every(r=>lv(r)===v)?" checked":""}></td>`).join("")}</tr>`).join("")}</tbody></table>`;
+ p.querySelectorAll("input").forEach(x=>x.onchange=()=>{setLv(L[+x.dataset.i][1],+x.dataset.v);render()});
+ const r=b.getBoundingClientRect();p.style.left=Math.max(8,Math.min(r.left,innerWidth-p.offsetWidth-8))+"px";p.style.top=r.bottom+3+"px";p.style.maxHeight=Math.max(160,innerHeight-r.bottom-16)+"px";if(f&&p.querySelector("#"+CSS.escape(f)))$(f).focus()}
+
+/* ---------- actions ---------- */
+/* New name of a box or a group. An empty name gives back the name in the simulation. */
+function setName(id,v){v=v.trim();const g=G(id),old=info(id).t;if(v===old||g&&!v)return render();push();if(g)g.name=v;else if(!v||v===N[id].t)delete st.names[id];else st.names[id]=v;render()}
+function editor(i,id){let done=false;const end=ok=>{if(done)return;done=true;const v=i.value;if(i.isConnected)i.remove();ok?setName(id,v):render()};i.maxLength=40;i.value=info(id).t;i.setAttribute("aria-label","New name");i.onblur=()=>end(true);
+ i.onkeydown=e=>{e.stopPropagation();if(e.key==="Enter")end(true);else if(e.key==="Escape")end(false)};i.focus();i.select()}
+function renameHere(id){const i=document.createElement("input");i.className="ren";i.id="a-name";const h=$("side").querySelector(".hd2");h.replaceChildren(i);editor(i,id)}
+/* On the drawing, over the box; in the Sankey graph, in the side panel. */
+function rename(id){shut();sel=new Set([id]);render();const c=view==="map"&&svg.querySelector(`[data-id="${CSS.escape(id)}"] .bx:last-of-type`);if(!c)return renameHere(id);reveal(c);
+ const r=c.getBoundingClientRect(),i=document.createElement("input");i.className="edit";i.style.cssText=`left:${r.left}px;top:${r.top}px;width:${Math.max(150,r.width)}px;height:${Math.max(26,r.height)}px`;document.body.append(i);editor(i,id)}
+let last=[null,0];
+function tap(id,e){const t=e.timeStamp,dbl=last[0]===id&&t-last[1]<400;last=dbl?[null,0]:[id,t];dbl?rename(id):pick(id,e.shiftKey||e.ctrlKey||e.metaKey)}
+function pick(id,add){shut();if(add||multi){sel.has(id)?sel.delete(id):sel.add(id)}else if(sel.size===1&&sel.has(id))sel.clear();else sel=new Set([id]);render();
+ const c=svg&&svg.querySelector(`[data-id="${CSS.escape(id)}"]`);if(c)c.focus({preventScroll:true})}
+function group(ids){shut();const m=ids.flatMap(i=>G(i)?G(i).m:[i]);push();join(m,"Group "+(st.seq+1));sel=new Set([st.groups[st.groups.length-1].id]);multi=false;render()}
+/* Members that leave another group take the rest of it along only if it is wholly included. */
+function join(m,name,p){st.groups.forEach(g=>g.m=g.m.filter(x=>!m.includes(x)));st.groups=st.groups.filter(g=>g.m.length);st.groups.push({id:"g"+(++st.seq),name,m:[...new Set(m)],p})}
+function ungroup(){const g=[...sel].filter(G);if(!g.length)return;shut();push();st.groups=st.groups.filter(x=>!g.includes(x.id));sel.clear();render()}
+function preset(t){shut();push();const on=st.groups.some(g=>g.p===t);st.groups=st.groups.filter(g=>g.p!==t);if(!on)for(const[n,m]of PRE.find(p=>p.t===t).sets)join(m,n,t);sel.clear();render()}
+function unfold(id,on){shut();push();const g=G(id);if(on)g.open=true;else delete g.open;sel=on?new Set():new Set([id]);render()}
+/* Groups of the start, all closed, or none. Groups made by the user are kept. */
+function simple(on){shut();push();st.groups=st.groups.filter(g=>g.p!==SG);if(on)starts();sel.clear();render()}
+function starts(){for(const[t,m]of START){const q=m.filter(x=>!st.groups.some(g=>g.m.includes(x)));if(q.length>1)join(q,t,SG)}}
+function setLay(v){if((st.lay||"")===v)return;shut();push();if(v)st.lay=v;else delete st.lay;delete cams.map;render()}
+function undo(){if(!hist.length)return;shut();st=hist.pop();sel.clear();render()}
+function setView(v){view=["map","sankey","table"].includes(v)?v:"map";render()}
+
+/* ---------- export ---------- */
+const FILE=D.file;let toastT;
+function toast(m){$("toast").textContent=m;clearTimeout(toastT);toastT=setTimeout(()=>$("toast").textContent="",5000)}
+async function save(name,data,type){
+ const u=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type})),a=document.createElement("a");a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast("Saved "+name)}
+/* Styles are written on each element, because an SVG image does not see the page's style sheet. */
+const PROPS=["fill","fill-opacity","stroke","stroke-width","stroke-dasharray","stroke-linejoin","opacity","font-size","font-weight","font-family","paint-order"];
+function figure(kind){
+ const root=document.documentElement,old=root.getAttribute("data-theme"),keep=[svg,sel,pk],host=document.createElement("div"),H0=74,H1=58,v0=[VW,VH];
+ root.setAttribute("data-theme","light");host.style.cssText="position:absolute;left:-9999px;top:0;width:1200px";document.body.append(host);sel=new Set();pk=null;
+ const out=el("svg",{xmlns:NS});
+ try{(kind==="map"?drawMap:drawSankey)(host);const d=svg;d.querySelectorAll(".hit").forEach(e=>e.remove());
+  const fl=kind==="map"?flows(gross):flows(false),note=["Heat flows in "+UN,lim?"below "+W(lim)+" not shown":"",hide.size?"not shown: "+[...hide].map(low).join(", "):""].filter(Boolean).join(", ");
+  const hd=el("g",{class:kind==="sankey"?"":"hd"},d);let t=txt(hd,"t1",0,0,D.title);t.style.fontSize="21px";t.setAttribute("x",24);t.setAttribute("y",-46);txt(hd,"t2",24,-20,[D.sub,note].filter(Boolean).join(". "));
+  let x=24;const used=new Set(fl.filter(pass).map(f=>f.t));if(!hide.has("src"))used.add("src");
+  for(const k in TY)if(used.has(k)){if(k==="src")el("g",{class:"hs",transform:`translate(${x+16} ${VH+26}) scale(.75)`},hd).innerHTML=`<circle class="dk" r="12"/><path class="co" d="${coil(0,0)}"/>`;else el("line",{x1:x,y1:VH+26,x2:x+26,y2:VH+26,"stroke-width":3,"stroke-dasharray":kind==="map"?TY[k][1]||null:null,style:`stroke:var(--${k})`},hd);t=txt(hd,"t2",x+34,VH+26.5,TY[k][0]);x+=58+TY[k][0].length*6.6}
+  const v1=view;view=kind;try{for(const[k,n,b]of shapes()){el("g",{class:k,transform:`translate(${x} ${VH+17})`},hd).innerHTML=b;t=txt(hd,"t2",x+34,VH+26.5,n);x+=58+n.length*6.6}}finally{view=v1}
+  d.querySelectorAll("*").forEach(e=>{const c=getComputedStyle(e);e.setAttribute("style",PROPS.map(q=>q+":"+c.getPropertyValue(q)).join(";"))});
+  for(const[k,v]of[["width",VW],["height",VH+H0+H1],["viewBox",`0 0 ${VW} ${VH+H0+H1}`]])out.setAttribute(k,v);el("rect",{width:VW,height:VH+H0+H1,fill:"#ffffff"},out);const g=el("g",{transform:`translate(0 ${H0})`},out);while(d.firstChild)g.append(d.firstChild)}
+ finally{host.remove();[svg,sel,pk]=keep;[VW,VH]=v0;old===null?root.removeAttribute("data-theme"):root.setAttribute("data-theme",old)}
+ return out}
+function png(kind,scale=3){return new Promise((ok,no)=>{const f=figure(kind),w=+f.getAttribute("width"),h=+f.getAttribute("height"),i=new Image();scale=Math.min(scale,9000/w,9000/h);
+ i.onload=()=>{const c=document.createElement("canvas");c.width=w*scale;c.height=h*scale;c.getContext("2d").drawImage(i,0,0,c.width,c.height);c.toBlob(b=>b?ok(b):no(new Error("no image")),"image/png")};
+ i.onerror=()=>no(new Error("figure not readable"));i.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(new XMLSerializer().serializeToString(f))})}
+const cell=v=>{let t=String(v??"");if(/^[=+\-@\t\r]/.test(t)&&isNaN(t))t="'"+t;return/[",\r\n]/.test(t)?'"'+t.replace(/"/g,'""')+'"':t};
+const csv=rows=>"\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\r\n")+"\r\n";
+const flowsCsv=()=>csv([["from","to","type","heat_flow_W","formula"],...allFlows().map(r=>[r.a?info(r.a).t:"Heat source",r.b?info(r.b).t:"Heat sink",TY[r.t][0],r.v,(q=>q.length>1?"sum of "+q.length+" flows":calcOf(q[0])?"Q = "+calcOf(q[0]).x:"")(parts(arrow(r,true)))])]);
+function balanceCsv(){return csv([["object","name_in_simulation","kind","T_min_C","T_max_C","mass_flow_kg_s","heat_in_W","heat_out_W","heat_generated_W","balance_W"],...shown().map(id=>{const b=balance([id]),o=info(id),i=b.rows.reduce((s,r)=>s+Math.max(0,r.v),0)+Math.max(0,b.sup),u=b.rows.reduce((s,r)=>s+Math.min(0,r.v),0)+Math.min(0,b.sup);
+ return[o.t,mem(id).map(x=>N[x].t).join("; "),o.kind==="bc"?"boundary condition":o.kind==="rad"?"radiation exchange":o.kind==="wall"?"wall":"region",o.Tr?o.Tr[0]:o.T,o.Tr?o.Tr[1]:o.T,N[id]?N[id].m:"",i,-u,b.gen,b.reg?b.tot:""]})])}
+async function doExport(k){try{
+ if(k==="flows")await save(FILE+"_heat_flows.csv",flowsCsv(),"text/csv");else if(k==="calc")await save(FILE+"_calculations.csv",calcCsv(),"text/csv");else if(k==="balance")await save(FILE+"_balances.csv",balanceCsv(),"text/csv");
+ else await save(FILE+"_"+k+".png",await png(k),"image/png")}catch(e){toast("The figure could not be made in this browser.")}}
+function menu(open){$("menu").hidden=!open;$("exp").setAttribute("aria-expanded",open)}
+$("exp").onclick=()=>menu($("menu").hidden);
+$("menu").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{menu(false);$("exp").focus();doExport(b.dataset.x)});
+addEventListener("pointerdown",e=>{if(!e.target.closest(".mw"))menu(false);if(!$("regs").hidden&&!e.target.closest("#regs,#rg"))regList(false);if(!e.target.closest("#opts,#op"))options(false)},true);
+addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("opts").hidden){options(false);$("op").focus();e.stopImmediatePropagation()}else if(e.key==="Escape"&&!$("regs").hidden){regList(false);$("rg").focus();e.stopImmediatePropagation()}else if(e.key==="Escape"&&!$("menu").hidden){menu(false);$("exp").focus();e.stopImmediatePropagation()}});
+
+/* ---------- render ---------- */
+function stage(){document.querySelectorAll(".edit").forEach(e=>e.remove());const d=$("draw"),x=d.scrollLeft,y=d.scrollTop;d.replaceChildren();tip();(view==="map"?drawMap:view==="sankey"?drawSankey:drawTable)(d);
+ if(svg){place();svg.classList.toggle("frame",multi&&view==="map")}d.scrollLeft=x;d.scrollTop=y}
+/* View of the map and of the Sankey graph: centre in drawing units and pixels per unit. Without a stored view the whole drawing is shown. */
+const fitK=r=>Math.min(r.width/VW,r.height/VH),cam=r=>cams[view]||{x:VW/2,y:VH/2,k:fitK(r)};
+function place(){if(!svg||view==="table")return;const r=svg.getBoundingClientRect();if(!r.width)return;
+ if(!(view in cams)){const k=r.height/VH;cams[view]=innerWidth<=920&&k>fitK(r)*1.05?{x:r.width/2/k,y:VH/2,k}:null}
+ const c=cams[view];let full=true;if(c){c.x=Math.max(0,Math.min(VW,c.x));c.y=Math.max(0,Math.min(VH,c.y));full=r.height/c.k>=VH-1}
+ svg.setAttribute("viewBox",c?`${c.x-r.width/2/c.k} ${c.y-r.height/2/c.k} ${r.width/c.k} ${r.height/c.k}`:`0 0 ${VW} ${VH}`);
+ /* With a finger, the page still scrolls up and down as long as the full height of the drawing is visible. */
+ svg.style.touchAction=full?"pan-y":"none"}
+function moved(){document.querySelectorAll(".edit").forEach(e=>e.onblur());tip();place()}
+function moveBy(x,y){const c=cam(svg.getBoundingClientRect());cams[view]={x:c.x-x/c.k,y:c.y-y/c.k,k:c.k};moved()}
+/* The point of the drawing at px, py stays in place. */
+function zoomAt(f,px,py){const r=svg.getBoundingClientRect(),c=cam(r),a=fitK(r),k=Math.max(Math.min(a,1)*.5,Math.min(Math.max(4,a*4),c.k*f)),x=px-r.left-r.width/2,y=py-r.top-r.height/2;
+ cams[view]={x:c.x+x/c.k-x/k,y:c.y+y/c.k-y/k,k};moved()}
+function zoomBy(f){if(!svg)return;if(f){const r=svg.getBoundingClientRect();zoomAt(f,r.left+r.width/2,r.top+r.height/2)}else{cams[view]=null;moved()}}
+/* Moves the view when an element is outside it. */
+function reveal(g){if(!g||!cams[view])return;const r=svg.getBoundingClientRect(),b=g.getBoundingClientRect(),d=(a,z,p,q)=>z-a>q-p?(p+q-a-z)/2:a<p?p-a+12:z>q?q-z-12:0,x=d(b.left,b.right,r.left,r.right),y=d(b.top,b.bottom,r.top,r.bottom);if(x||y)moveBy(x,y)}
+const fingers=new Map();let held=null;
+/* Mouse button or finger held down: moves the view. A second finger zooms. */
+function grab(e,more){if(more)fingers.set(more[0],more.slice(1));fingers.set(e.pointerId,[e.clientX,e.clientY]);if(busy)return;
+ let go=!!more;const at=()=>{const p=[...fingers.values()],n=p.length;return[p.reduce((t,q)=>t+q[0],0)/n,p.reduce((t,q)=>t+q[1],0)/n,n>1?Math.hypot(p[0][0]-p[1][0],p[0][1]-p[1][1]):0]};
+ const mv=v=>{const p=fingers.get(v.pointerId);if(!p)return;if(!go&&fingers.size<2&&Math.hypot(v.clientX-p[0],v.clientY-p[1])<5)return;if(!go){go=true;tip();rest()}svg.classList.add("moving");
+  const a=at();fingers.set(v.pointerId,[v.clientX,v.clientY]);const b=at();moveBy(b[0]-a[0],b[1]-a[1]);if(a[2]>0&&b[2]>0)zoomAt(b[2]/a[2],b[0],b[1])};
+ const end=v=>{if(!fingers.delete(v.pointerId)||fingers.size)return;removeEventListener("pointermove",mv);removeEventListener("pointerup",end);removeEventListener("pointercancel",end);busy=false;svg.classList.remove("moving");
+  if(go){const no=c=>{c.stopPropagation();c.preventDefault()};addEventListener("click",no,true);setTimeout(()=>removeEventListener("click",no,true))}
+  else if(v.type==="pointerup"&&!e.button&&e.target===svg){shut();sel.clear();render()}};
+ busy=true;addEventListener("pointermove",mv);addEventListener("pointerup",end);addEventListener("pointercancel",end)}
+(d=>{const on=(t,f,o)=>d.addEventListener(t,e=>{if(svg&&view!=="table"&&svg.contains(e.target))f(e)},o);
+ on("wheel",e=>{e.preventDefault();if(busy)return;const u=e.deltaMode===1?33:e.deltaMode===2?300:1,x=e.deltaX*u,y=e.deltaY*u;
+  if(e.shiftKey||Math.abs(x)>Math.abs(y))moveBy(-(x||y),0);else zoomAt(Math.exp(-Math.max(-250,Math.min(250,y*(e.ctrlKey?6:1)))*.0018),e.clientX,e.clientY)},{passive:false});
+ on("pointerdown",e=>{if(e.pointerType==="touch"&&(fingers.size||held)){e.stopPropagation();const h=held;if(h)dispatchEvent(new PointerEvent("pointercancel",{pointerId:h[0]}));return grab(e,h)}
+  if(busy){e.stopPropagation();return}if(e.button){if(e.button<3)grab(e);return}
+  if(e.pointerType!=="touch"&&frame&&view==="map"&&(e.shiftKey||multi)&&e.target===svg){frame(e);return}
+  if(view!=="map"||!e.target.closest(".card"))grab(e)},true);
+ for(const t of["mousedown","auxclick"])on(t,e=>{if(e.button===1)e.preventDefault()});on("contextmenu",e=>e.preventDefault());
+ on("touchmove",e=>{if(e.touches.length>1&&e.cancelable)e.preventDefault()},{passive:false});
+ on("focusin",e=>{const g=e.target.closest(".card,.edge");if(g&&g.matches(":focus-visible"))reveal(g)});
+ new ResizeObserver(place).observe(d)})($("draw"));
+function chrome(){for(const v of["map","sankey","table"])$("v-"+v).setAttribute("aria-pressed",v===view);
+ const ro=!$("regs").hidden,oo=!$("opts").hidden,seg=(n,L)=>`<div class="seg" role="group" aria-label="${n}">${L.map(([i,t,on,h])=>`<button type="button" id="${i}" aria-pressed="${!!on}"${h?` title="${h}"`:""}>${t}</button>`).join("")}</div>`,gr=st.groups.some(g=>g.p===SG),mp=view==="map";
+ $("tools").innerHTML=`${mp&&PLANES.length?`<span class="sg"><span class="sl">Layout</span>${seg("Layout",[["l0","Heat path",!st.lay,"From the heat sources on the left to the outside on the right"],["l1","Position",st.lay,"Regions and boundaries near their place in the model"]])}</span>${st.lay&&PLANES.length>1?seg("View",PLANES.map(k=>["l-"+k,k.toUpperCase().split("").join("\u2009-\u2009"),st.lay===k,`${XYZ[AX[k][0]]} to the right, ${XYZ[AX[k][1]]} up`])):""}`:""}${START.length?`<span class="sg"><span class="sl">Boxes</span>${seg("Boxes",[["sg1","Grouped",gr,"Walls in one box and surroundings in one box. The + on a box shows what is inside"],["sg0","All",!gr,"Each wall and each surface to the outside has its own box"]])}</span>`:""}<button class="btn" type="button" id="rg" aria-haspopup="true" aria-expanded="false" aria-controls="regs" aria-pressed="${REG.some(n=>lv(n.id)!==2)}" title="Show each region, its boundaries, or both">Regions \u25be</button><button class="btn" type="button" id="op" aria-haspopup="true" aria-expanded="${oo}" aria-controls="opts">Options \u25be</button>${multi?`<button class="btn" type="button" id="md" aria-pressed="true" title="Click boxes, or draw a frame around them">Selecting several: done</button>`:""}<span class="sp"></span>
+ ${view==="table"?"":`<span class="zoom"><button class="btn" type="button" id="z-" aria-label="Zoom out" title="Zoom out (mouse wheel)">\u2212</button><button class="btn" type="button" id="z+" aria-label="Zoom in" title="Zoom in (mouse wheel)">+</button><button class="btn" type="button" id="z0" title="Show the whole drawing. To move the view, drag an empty part, or hold the middle or right mouse button anywhere">Fit</button></span>`}`;
+ const on=(i,f)=>{const b=$(i);if(b)b.onclick=()=>{f();if($(i))$(i).focus()}};on("l0",()=>setLay(""));on("l1",()=>st.lay||setLay(LAY0));for(const k in AX)on("l-"+k,()=>setLay(k));on("sg1",()=>simple(true));on("sg0",()=>simple(false));on("md",()=>{multi=false;render()});
+ if($("z0")){$("z-").onclick=()=>zoomBy(.8);$("z0").onclick=()=>zoomBy(0);$("z+").onclick=()=>zoomBy(1.25)}
+ $("rg").onclick=()=>{options(false);regList($("regs").hidden)};if(ro)regList(true);$("op").onclick=()=>{regList(false);options($("opts").hidden)};optState();
+ for(const k in TY)$("ty-"+k).setAttribute("aria-pressed",!hide.has(k));$("keys").innerHTML=view==="table"?"":shapes().map(([k,t,d])=>`<span><svg width="28" height="18" aria-hidden="true"><g class="${view==="sankey"?"sk ":""}"><g class="${k}">${d}</g></g></svg>${t}</span>`).join("")}
+/* Panel of the settings that are seldom changed. The button gives the number of settings in use, and the line below the drawing
+   tells when heat flows are left out. */
+function options(on){const p=$("opts"),b=$("op");if(!on&&p.hidden)return;p.hidden=!on;b.setAttribute("aria-expanded",on);if(!on)return;optState();const r=b.getBoundingClientRect();p.style.left=Math.max(8,Math.min(r.left,innerWidth-p.offsetWidth-8))+"px";p.style.top=r.bottom+3+"px";p.style.maxHeight=Math.max(160,innerHeight-r.bottom-16)+"px"}
+function optState(){const n=(gross?1:0)+($("rb")&&!direct()?1:0)+(lim?1:0)+PRE.filter(p=>st.groups.some(g=>g.p===p.t)).length,b=$("op");b.textContent="Options"+(n?" ("+n+")":"")+" \u25be";b.setAttribute("aria-pressed",n>0);
+ if($("rb"))$("rb").checked=!direct();$("gr").checked=gross;$("arr").disabled=!Object.keys(mvd()).length;$("multi").checked=multi;$("gr").parentElement.hidden=view!=="map";PRE.forEach((p,i)=>{if($("pr"+i))$("pr"+i).checked=st.groups.some(g=>g.p===p.t)});
+ $("cut").textContent=lim?"Heat flows below "+W(lim)+" are not shown.":""}
+function render(){const ok=new Set(shown());sel=new Set([...sel].filter(i=>ok.has(i)));chrome();stage();side();keepState()}
+/* Groups are kept by the browser for the project, so the next heat map opens with the same groups. */
+const KEY="simkit_heat_map:"+(D.project||D.file);
+function keepState(){try{localStorage.setItem(KEY,JSON.stringify(st))}catch(e){}}
+function loadState(){try{const s=JSON.parse(localStorage.getItem(KEY));if(!s||!Array.isArray(s.groups))return null;s.groups.forEach(g=>g.m=g.m.filter(x=>N[x]));s.groups=s.groups.filter(g=>g.m.length);s.names=s.names||{};s.lv=s.lv||{};for(const k in s.lv)if(!N[k]||!LV[s.lv[k]])delete s.lv[k];
+ const ok=new Set([...Object.keys(N),...s.groups.map(g=>g.id)]);if(!PLANES.includes(s.lay))delete s.lay;s.pv=s.pv||{};for(const p of[s.pos,...Object.values(s.pv)])for(const k in p)if(!ok.has(k))delete p[k];return s}catch(e){return null}}
+const hasT=k=>F0.some(f=>f[2]===k)||k==="cond"&&FACE.some((f,i)=>f&&(N[F0[i][0]].solid||N[F0[i][1]].solid));
+$("foot").innerHTML=Object.keys(TY).filter(k=>k==="src"?D.nodes.some(n=>n.gen):hasT(k)).concat(Object.keys(TY).filter(k=>!(k==="src"?D.nodes.some(n=>n.gen):hasT(k)))).map(k=>`<button class="btn flow" type="button" id="ty-${k}" title="Show or hide"${(k==="src"?D.nodes.some(n=>n.gen):hasT(k))?"":" hidden"}>${k==="src"?disc(17):`<svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" stroke-width="3" style="stroke:var(--${k})" stroke-dasharray="${TY[k][1]}"/></svg>`}${TY[k][0]}</button>`).join("")
+ +`<span class="keys" id="keys"></span><span class="dim" id="cut"></span>${TMAX>TMIN?`<span class="scale">${dg(TMIN)}<i></i>${dg(TMAX)} \u00b0C</span>`:""}`;
+$("opts").innerHTML=`<h4>Heat flows</h4><label for="lims">Hide below <input type="range" id="lims" min="0" max="20" step="0.5" value="0" aria-label="Hide below"><input type="number" id="lim" min="0" step="any" value="0" aria-label="Hide below, ${UN}"> ${UN}</label>
+<label for="gr"><input type="checkbox" id="gr">Show fluid flow both ways</label>${PBOX.size?`<label for="rb" title="One box collects the net radiation of each surface. Otherwise there is one arrow for each pair of surfaces"><input type="checkbox" id="rb">Radiation through one box</label>`:""}
+<h4>Boxes</h4>${PRE.map((p,i)=>p.sets.length?`<label for="pr${i}"><input type="checkbox" id="pr${i}">${p.t} in one box</label>`:"").join("")}<label for="multi" title="Click several boxes, or draw a frame around them, then Group in the panel on the right. Shift does the same"><input type="checkbox" id="multi">Select several boxes to group them</label>
+<div class="row" style="margin-top:8px"><button class="btn" type="button" id="arr">Put moved boxes back</button><button class="btn" type="button" id="reset" title="Back to the first view: groups, names, moved boxes and options">Reset all</button></div>`;
+PRE.forEach((p,i)=>{if($("pr"+i))$("pr"+i).onchange=()=>preset(p.t)});$("multi").onchange=e=>{multi=e.target.checked;if(multi)options(false);render()};$("arr").onclick=()=>{push();if(st.lay)st.pv[st.lay]={};else st.pos={};render()};
+for(const k in TY)$("ty-"+k).onclick=()=>{hide.has(k)?hide.delete(k):hide.add(k);render()};
+$("lim").oninput=e=>{lim=Math.max(0,+e.target.value||0)*UK;$("lims").value=lim/MAXV*100;optState();stage()};$("lims").oninput=e=>{const v=+e.target.value/100*MAXV/UK,p=v?Math.pow(10,Math.floor(Math.log10(v))-1):1;lim=Math.round(v/p)*p;$("lim").value=+lim.toPrecision(3);lim*=UK;optState();stage()};
+if($("rb"))$("rb").onchange=e=>{shut();push();if(e.target.checked)st.rad="box";else delete st.rad;render()};
+$("gr").onchange=e=>{gross=e.target.checked;optState();stage()};
+for(const v of["map","sankey","table"])$("v-"+v).onclick=()=>{history.replaceState(null,"","#"+v);setView(v)};
+$("undo").onclick=undo;
+$("reset").onclick=()=>{shut();push();st=first();sel.clear();hide.clear();lim=0;gross=multi=false;cams={};$("lim").value=$("lims").value=0;render()};
+addEventListener("hashchange",()=>setView(location.hash.slice(1)));
+addEventListener("keydown",e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+ if((e.ctrlKey||e.metaKey)&&k==="z"){e.preventDefault();undo()}else if(e.ctrlKey||e.metaKey||e.altKey)return;
+ else if(k==="escape"){if(pk)closeArrow();else{sel.clear();render()}}else if(pk&&(k==="arrowright"||k==="arrowleft")){e.preventDefault();step(k==="arrowright"?1:-1)}else if(k==="f2"&&sel.size===1&&!e.defaultPrevented){e.preventDefault();rename([...sel][0])}else if(view!=="table"&&"+=-0".includes(k))zoomBy(k==="0"?0:k==="-"?.8:1.25);else if(view!=="table"&&!pk&&/^arrow/.test(k)&&!e.target.closest("aside,.regs")){e.preventDefault();moveBy(k==="arrowleft"?60:k==="arrowright"?-60:0,k==="arrowup"?60:k==="arrowdown"?-60:0)}else if(k==="g"&&sel.size>1)group([...sel]);else if(k==="u")ungroup()});
+$("title").textContent=D.title;$("sub").textContent=D.sub+". Heat flows in "+UN+".";document.title="Heat map, "+D.title;
+/* With many arrows between surfaces, the page starts with the radiation box. */
+function calm(s){const k=st;st=s;if(PAIR.length>60&&flows(false).filter(f=>f.t==="rad").length>60)s.rad="box";st=k;return s}
+function first(){const k=st;st=fresh();starts();const n=st;st=k;return calm(n)}
+const begin=()=>loadState()||first();
+st=begin();setView(location.hash.slice(1)||"map");
+</script>
+</body>
+</html>

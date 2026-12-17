@@ -202,6 +202,15 @@ fi
 if [ "$RUN_SOLVER" -eq 1 ]; then
   invoke_star 09_SimKit_run "" ${COMMON[@]+"${COMMON[@]}"} -batch "run,$KIT/SimKit.java" -batch-report "$CASE_SIM"; RCS[run]=$RC
 fi
+# Heat map: run R002_heat with a solved conjugate heat transfer case.
+HEAT_DIR="$CASE/R002_heat"
+HEAT_SIM="$HEAT_DIR/R002_heat.sim"
+mkdir -p "$HEAT_DIR"
+printf 'run=R002\nname=heat\ncomment=\nbased_on=\ncreated=%s\ncreated_by=%s\nfile=R002_heat/R002_heat.sim\n' "$NOW" "${USER:-unknown}" > "$HEAT_DIR/run.txt"
+export SIMKIT_TESTSIM="$HEAT_SIM" SIMKIT_TESTCASE=heat
+invoke_star 09b_build_heatsim "" ${COMMON[@]+"${COMMON[@]}"} -new -batch "$KIT/tests/BuildSimKitTestSim.java"; RCS[heatsim]=$RC
+unset SIMKIT_TESTSIM SIMKIT_TESTCASE
+invoke_star 09c_SimKit_heatmap heatmap ${COMMON[@]+"${COMMON[@]}"} -batch "$KIT/SimKit.java" "$HEAT_SIM"; RCS[heatmap]=$RC
 invoke_star 10b_SimKit_saverun saverun ${COMMON[@]+"${COMMON[@]}"} -batch "$KIT/SimKit.java" "$CASE_SIM"; RCS[saverun]=$RC
 invoke_star 11_SimKit_tracker tracker ${COMMON[@]+"${COMMON[@]}"} -batch "$KIT/SimKit.java" "$CASE_SIM"; RCS[tracker]=$RC
 invoke_star 11b_SimKit_opensim opensim ${COMMON[@]+"${COMMON[@]}"} -batch "$KIT/SimKit.java" "$CASE_SIM"; RCS[opensim]=$RC

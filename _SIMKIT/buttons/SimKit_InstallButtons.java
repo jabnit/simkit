@@ -41,6 +41,7 @@ public class SimKit_InstallButtons extends StarMacro {
       {"SimKit_Names", "SimKit: Names"},
       {"SimKit_StandardReports", "SimKit: Reports"},
       {"SimKit_MeshStudy", "SimKit: Mesh study"},
+      {"SimKit_HeatMap", "SimKit: Heat map"},
   };
   static final int SLOTS = 10;
   /** Setting key plus slot 0..9. Value "macro file ; icon file ; tooltip", in the order STAR-CCM+ reads. */

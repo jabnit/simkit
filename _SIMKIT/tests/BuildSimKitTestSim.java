@@ -18,8 +18,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import star.base.neo.DoubleVector;
 import star.base.neo.NeoObjectVector;
 import star.base.neo.StringVector;
@@ -69,6 +72,11 @@ public class BuildSimKitTestSim extends StarMacro {
     step("star version", () -> say("     release " + R.call(R.call(sim, "getStarVersion"), "getString", "ReleaseNumber")));
 
     step("units m", () -> units_m = R.call(R.call(sim, "getUnitsManager"), "getObject", "m"));
+
+    if ("heat".equals(System.getenv("SIMKIT_TESTCASE"))) {
+      buildHeat(outPath);
+      return;
+    }
 
     // ---------------------------------------------------------------- global parameter
     step("parameter p_inletMdot", () -> {
@@ -275,6 +283,155 @@ public class BuildSimKitTestSim extends StarMacro {
     } catch (Throwable t) {
       say("could not write the build log: " + t);
     }
+  }
+
+  // ==================================================================== heat flow test case
+  /** Air channel between solid plates, solved to a steady state, for the heat map. S_plate has a 100 W source, S_base below
+   *  it loses heat by convection, S_lid has an imposed temperature on top. F_exit follows F_air through an internal
+   *  interface. One side wall of F_air has external convection, the other walls are adiabatic. Surface-to-surface
+   *  radiation acts on both sides of the surfaces of the air regions. */
+  void buildHeat(String outPath) {
+    final Map<String, Object> box = new LinkedHashMap<>(), cont = new LinkedHashMap<>(), reg = new LinkedHashMap<>();
+    final double[][] lim = {{0, 0.4, -0.01, 0}, {0, 0.4, 0, 0.1}, {0, 0.4, 0.1, 0.11}, {0, 0.4, -0.02, -0.01}, {0.4, 0.5, 0, 0.1}};   // x, z
+    final String[] names = {"S_plate", "F_air", "S_lid", "S_base", "F_exit"};
+    for (int k = 0; k < names.length; k++) {
+      final int i = k;
+      step("heat: block " + names[i], () -> {
+        Object p = R.call(R.call(sim, "get", R.cls("star.meshing.MeshPartFactory")), "createNewBlockPart",
+            R.call(sim, "get", R.cls("star.common.SimulationPartManager")));
+        R.call(R.call(p, "getCorner1"), "setCoordinate", units_m, units_m, units_m, new DoubleVector(new double[] {lim[i][0], 0, lim[i][2]}));
+        R.call(R.call(p, "getCorner2"), "setCoordinate", units_m, units_m, units_m, new DoubleVector(new double[] {lim[i][1], 0.2, lim[i][3]}));
+        R.call(p, "rebuildSimpleShapePart");
+        R.call(p, "setPresentationName", names[i]);
+        R.call(R.call(p, "getPartSurfaceManager"), "splitPartSurfacesByAngle",
+            new NeoObjectVector(((Collection<?>) R.call(p, "getPartSurfaces")).toArray()), 89.0);
+        box.put(names[i], p);
+      });
+    }
+    String[][] models = {
+        {"PH_SOLID", "star.metrics.ThreeDimensionalModel", "star.common.SteadyModel", "star.material.SolidModel",
+            "star.segregatedenergy.SegregatedSolidEnergyModel", "star.flow.ConstantDensityModel"},
+        {"PH_AIR", "star.metrics.ThreeDimensionalModel", "star.common.SteadyModel", "star.material.SingleComponentGasModel",
+            "star.segregatedflow.SegregatedFlowModel", "star.flow.ConstantDensityModel", "star.segregatedenergy.SegregatedFluidTemperatureModel",
+            "star.flow.LaminarModel", "star.radiation.common.RadiationModel", "star.radiation.s2s.S2sModel", "star.viewfactors.ViewfactorsCalculatorModel",
+            "star.radiation.common.GrayThermalRadiationModel"}};
+    for (String[] m : models) {
+      step("heat: continuum " + m[0], () -> {
+        Object c = R.call(R.call(sim, "getContinuumManager"), "createContinuum", R.cls("star.common.PhysicsContinuum"));
+        R.call(c, "setPresentationName", m[0]);
+        cont.put(m[0], c);
+      });
+      for (int j = 1; j < m.length; j++) {
+        final String cn = m[j];
+        step("heat: model " + cn.substring(cn.lastIndexOf('.') + 1), () -> R.call(cont.get(m[0]), "enable", R.cls(cn)));
+      }
+    }
+    step("heat: regions", () -> {
+      R.callFirst(R.call(sim, "getRegionManager"), "newRegionsFromParts", new Object[][] {
+          {new NeoObjectVector(box.values().toArray()), "OneRegionPerPart", null, "OneBoundaryPerPartSurface", null, "OneFeatureCurve", null, false},
+          {new NeoObjectVector(box.values().toArray()), "OneRegionPerPart", null, "OneBoundaryPerPartSurface", null, false}});
+      for (Object r : (Collection<?>) R.call(R.call(sim, "getRegionManager"), "getRegions")) {
+        String n = String.valueOf(R.call(r, "getPresentationName"));
+        reg.put(n, r);
+        R.call(r, "setPhysicsContinuum", cont.get(n.startsWith("S_") ? "PH_SOLID" : "PH_AIR"));
+      }
+    });
+    step("heat: mesh", () -> {
+      Object op = R.call(R.call(sim, "get", R.cls("star.meshing.MeshOperationManager")), "createAutoMeshOperation",
+          new StringVector(new String[] {"star.resurfacer.ResurfacerAutoMesher", "star.dualmesher.DualAutoMesher"}),
+          new NeoObjectVector(box.values().toArray()));
+      R.call(R.call(R.call(op, "getDefaultValues"), "get", R.cls("star.meshing.BaseSize")), "setValueAndUnits", 0.01, units_m);
+      R.call(op, "setMeshPartByPart", true);   // the blocks touch
+      R.call(op, "execute");
+    });
+    step("heat: boundary names", () -> {
+      Object rmgr = R.call(sim, "getReportManager"), centroid = R.call(R.call(sim, "getFieldFunctionManager"), "getFunction", "Centroid");
+      Object rep = R.call(rmgr, "createReport", R.cls("star.base.report.AreaAverageReport"));
+      for (Object r : reg.values()) {
+        String rn = String.valueOf(R.call(r, "getPresentationName"));
+        double[] w = lim[Arrays.asList(names).indexOf(rn)];
+        for (Object b : (Collection<?>) R.call(R.call(r, "getBoundaryManager"), "getBoundaries")) {
+          double[] c = new double[3];
+          for (int k = 0; k < 3; k++) {
+            R.call(rep, "setFieldFunction", R.call(centroid, "getComponentFunction", k));
+            R.call(R.call(rep, "getParts"), "setObjects", new NeoObjectVector(new Object[] {b}));
+            c[k] = ((Number) R.call(rep, "getReportMonitorValue")).doubleValue();
+          }
+          String n = c[2] < w[2] + 1e-4 ? "bottom" : c[2] > w[3] - 1e-4 ? "top" : c[0] < w[0] + 1e-4 ? "xmin" : c[0] > w[1] - 1e-4 ? "xmax"
+              : c[1] < 1e-4 ? "ymin" : "ymax";
+          R.call(b, "setPresentationName", n);
+        }
+      }
+      R.call(rmgr, "removeObjects", new NeoObjectVector(new Object[] {rep}));
+    });
+    step("heat: interfaces", () -> {
+      for (String[] x : new String[][] {{"S_plate", "top", "F_air", "bottom", "IF_plate"}, {"F_air", "top", "S_lid", "bottom", "IF_lid"},
+          {"S_base", "top", "S_plate", "bottom", "IF_base"}, {"F_air", "xmax", "F_exit", "xmin", "IF_exit"}}) {
+        R.call(R.call(sim, "getInterfaceManager"), "createDirectInterface", heatBoundary(reg, x[0], x[1]), heatBoundary(reg, x[2], x[3]), x[4]);
+      }
+      for (Object i : (Collection<?>) R.call(R.call(sim, "getInterfaceManager"), "getObjects")) {
+        say("     " + R.call(i, "getPresentationName") + ": " + i.getClass().getSimpleName() + ", type " + R.call(i, "getInterfaceType"));
+      }
+    });
+    step("heat: inlet 0.004 kg/s at 25 C", () -> {
+      Object ctm = R.call(sim, "get", R.cls("star.common.ConditionTypeManager"));
+      Object in = heatBoundary(reg, "F_air", "xmin"), out = heatBoundary(reg, "F_exit", "xmax");
+      R.call(in, "setBoundaryType", R.call(ctm, "get", R.cls("star.common.MassFlowBoundary")));
+      R.call(out, "setBoundaryType", R.call(ctm, "get", R.cls("star.common.PressureBoundary")));
+      R.call(in, "setPresentationName", "IN_air");
+      R.call(out, "setPresentationName", "OUT_air");
+      R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.flow.MassFlowRateProfile")), "setValue", 0.004);
+      R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.energy.TotalTemperatureProfile")), "setValue", 298.15);
+    });
+    step("heat: source 100 W in S_plate", () -> {
+      Object r = reg.get("S_plate");
+      R.call(R.call(R.call(r, "getConditions"), "get", R.cls("star.energy.EnergyUserVolumeSourceOption")), "setSelected",
+          R.enumConst("star.energy.EnergyUserVolumeSourceOption$Type", "TOTAL_SOURCE"));
+      R.call(R.call(R.call(r, "getValues"), "get", R.cls("star.energy.HeatSourceProfile")), "setValue", 100.0);
+    });
+    step("heat: radiation on both sides", () -> {
+      for (String n : new String[] {"F_air", "F_exit"}) {
+        R.call(R.call(R.call(reg.get(n), "getConditions"), "get", R.cls("star.radiation.common.RadiationTransferOption")), "setSelected",
+            R.enumConst("star.radiation.common.RadiationTransferOption$Type", "DUAL_SIDED"));
+      }
+    });
+    String[][] walls = {{"S_base", "bottom", "CONVECTION"}, {"F_air", "ymax", "CONVECTION"}, {"S_lid", "top", "TEMPERATURE"}};
+    for (String[] w : walls) step("heat: " + w[0] + " " + w[1] + " " + w[2], () -> {
+      Object b = heatBoundary(reg, w[0], w[1]), v = R.call(b, "getValues");
+      R.call(R.call(R.call(b, "getConditions"), "get", R.cls("star.energy.WallThermalOption")), "setSelected",
+          R.enumConst("star.energy.WallThermalOption$Type", w[2]));
+      if (w[2].equals("TEMPERATURE")) {
+        R.call(R.call(v, "get", R.cls("star.energy.StaticTemperatureProfile")), "setValue", 285.0);
+      } else {
+        R.call(R.call(v, "get", R.cls("star.energy.HeatTransferCoefficientProfile")), "setValue", 10.0);
+        R.call(R.call(v, "get", R.cls("star.energy.AmbientTemperatureProfile")), "setValue", 263.15);
+      }
+    });
+    step("heat: under-relaxation of the solids 0.9999", () -> {
+      Object es = R.call(R.call(sim, "getSolverManager"), "getSolver", R.cls("star.segregatedenergy.SegregatedEnergySolver"));
+      R.call(R.call(es, "getSolidUrfQuantity"), "setValue", 0.9999);
+    });
+    step("heat: 800 iterations", () -> {
+      for (Object sc : (Collection<?>) R.call(R.call(sim, "getSolverStoppingCriterionManager"), "getObjects")) {
+        if (sc.getClass().getSimpleName().equals("StepStoppingCriterion")) {
+          try { R.call(R.call(R.call(sc, "getMaximumNumberStepsObject"), "getQuantity"), "setValue", 800.0); }
+          catch (Throwable t) { R.call(sc, "setMaximumNumberSteps", 800); }
+        }
+      }
+      sim.getSimulationIterator().run(800);
+    });
+    step("save " + outPath, () -> {
+      new File(outPath).getAbsoluteFile().getParentFile().mkdirs();
+      sim.saveState(outPath);
+    });
+    say(String.format("SUMMARY: %d steps OK, %d failed -> %s", nOk, nFail, outPath));
+  }
+
+  static Object heatBoundary(Map<String, Object> reg, String region, String name) throws Exception {
+    for (Object b : (Collection<?>) R.call(R.call(reg.get(region), "getBoundaryManager"), "getBoundaries")) {
+      if (name.equals(String.valueOf(R.call(b, "getPresentationName")))) return b;
+    }
+    throw new IllegalStateException("no boundary " + name + " in " + region);
   }
 
   List<Object> boundariesEnding(String suffix) throws Exception {
