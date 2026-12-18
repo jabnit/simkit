@@ -859,14 +859,24 @@ C. RESULTS SO FAR
   nodes expanded before stay expanded. GUI only: to check on 2310.
   Heat map (Tools; button SimKit_HeatMap.java): heat flows between regions, walls, inlets, outlets and interfaces,
   written as <run>_heat_map_iter_<n>.html next to the .sim; an existing page is kept (_2, _3...). Any number of regions.
-  Inputs: regions, reference temperature of the fluid flows. Read with temporary reports, removed at the end:
+  Inputs: regions, reference temperature of the fluid flows (optional). Read with temporary reports, removed at the end:
     region     volume average Temperature; integral of UserSpecifiedEnergySource = heat generated
     inlet, outlet, internal interface   heat transfer report - m h0, with h0 the enthalpy at the reference temperature
+               of the circuit (fluid regions joined by a flow, class Reference). Field empty: h0 = enthalpy of the
+               coldest inlet, so no specific heat is needed. Field filled: one temperature for all circuits, h0 from the
+               coldest inlet and the mean specific heat between the two temperatures. Inlets below 0.1 % of the largest
+               mass flow are not used; without an inlet, the coldest opening between two regions
+    specific heat   polynomial or table in the material: integral over the temperature (class SpecificHeat), constant
+               outside the range as in STAR-CCM+; used when it gives the STAR-CCM+ value on the reference inlet (2 %).
+               Constant: that value. Other methods: mean of the values at the two temperatures
     wall       BoundaryConductionHeatFlux (convection in a fluid) and BoundaryRadiationHeatFlux on the inner side;
                outside: ExternalHeatTransferCoefficient x (T wall - AmbientTemperature) and
                ExternalBoundaryRadiationHeatFlux (positive towards the wall: sign changed). Gap above 2 % noted
-    imposed temperature or heat on a solid   total only; adiabatic: no flow unless it radiates
-    contact interface   solid/solid: total; solid/fluid: split of the fluid side; surface source: interface as an object
+    fixed heat flux or heat input   the wall is a heat source (sink when negative): external radiation - heat transfer
+               report; the symbol of the heat sources is drawn on the wall
+    fixed temperature on a solid   total only; adiabatic: no flow unless it radiates
+    contact interface   solid/solid: total; solid/fluid: split of the fluid side; surface source or fixed
+               temperature: interface as an object with a heat source, also between two parts of one region
   Radiation inside a fluid region: net per surface, through one object shared by regions joined by open interfaces.
   Surface-to-surface model: also the radiation between each pair of surfaces (exchanges(), key pairs of the page), from
   the table of Display Detailed Radiation Exchange of the S2S solver. STAR-CCM+ only prints this table, so the messages
@@ -881,7 +891,10 @@ C. RESULTS SO FAR
   expressions c with a tolerance. The page shows and evaluates the same expression. A flow is in red when the formula
   does not give its value, or when the second calculation is off by more than its tolerance (2 %, 5 % for m cp (T -
   Tref)) and 0.1 % of the largest flow. No second calculation: radiation on inlets and outlets, volume source, flow
-  boundary that gives h0. On an interface the heat transfer report of the fluid side includes the external radiation.
+  boundary that gives h0. The flow of the reference inlet is written with the value 0 and keeps its arrow. On
+  an interface between two fluids, m cp (T - Tref) is only a related value: the mean temperature of the faces is not
+  the one of the incoming side. On an
+  interface the heat transfer report of the fluid side includes the external radiation.
   Export > Formulas and inputs, CSV: one line per input; heat flow = sign x formula value.
   Names: a double-click, F2 or Rename changes the name of any box or group; names, groups and moved boxes are kept by
   the browser for the project. Regions: each region is shown alone, with its boundaries, or by its boundaries only
@@ -890,12 +903,14 @@ C. RESULTS SO FAR
   above 60 arrows), ready-made groups, moved boxes, reset. Region = filled box, boundary = tag with a symbol, heat
   source = red disc, arrow at the scale of the flows. Mouse: wheel = zoom, left button on an empty part, middle or
   right button = move, Shift + left = frame. Boxes, Grouped: the walls around each fluid in one box and all
-  surroundings in one box, at the start; + on a box shows its boxes, - puts them back. Walls with an imposed heat stay
+  surroundings in one box, at the start; + on a box shows its boxes, - puts them back. Walls with a heat source stay
   alone. Layout, Position: the regions at their place, seen along x, y or z (positions(): keys box, limits of each
   region, and at, centre of each boundary, from the Centroid field). Thin parts are enlarged; order and contacts are
   kept. Without the limits of all regions this layout is not offered. Thermal options of the walls are written in plain
   words (words(): TEMPERATURE = Fixed temperature...).
   Batch 09b builds and solves a case (5 regions, solid/solid, solid/fluid and fluid/fluid interfaces, two-sided
-  radiation), 09c writes its page. -Only <regex> of the Windows runner selects steps, -HeatSim <file> uses a solved
-  case again. To check on 2310: the table of the detailed radiation exchange, the positions, field names, option names
-  and the signs of the external radiation; a browser opened from STAR-CCM+ on RHEL 9.
+  radiation, heat sources of 100 W in a region, 5 W and -1.2 W on walls and 8 W on an interface, specific heat of the
+  air as a polynomial, inlets at 25 C and 100 C), 09c writes its page. -Only <regex> of the Windows runner selects
+  steps, -HeatSim <file> uses a solved case again. To check on 2310: the table of the detailed radiation exchange, the
+  positions, field names, option names and the signs of the external radiation; a browser opened from STAR-CCM+ on
+  RHEL 9.

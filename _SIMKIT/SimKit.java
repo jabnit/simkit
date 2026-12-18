@@ -215,7 +215,7 @@ public class SimKit extends StarMacro {
         case "cadtest": testCad(); break;   // model built in memory, not saved
         case "objtest": testObjReports(); break;   // in memory, not saved
         case "presubmit": for (String[] k : preSubmitChecks()) log.line("pre-submit " + k[0] + "  " + k[1]); break;
-        case "heatmap": toolHeatMap(); break;   // all regions, reference temperature 20 C
+        case "heatmap": toolHeatMap(); break;   // all regions, reference temperature of the coldest inlet
         case "tracker": toolTracker(); break;
         case "opensim": testOpenSim(); break;   // Open in STAR-CCM+ of the tracker
         case "saverun": toolSave(); break;   // next run with the same name, no dialog
@@ -10618,7 +10618,7 @@ public class SimKit extends StarMacro {
     }
   }
 
-  /** Regions and reference temperature. False when cancelled. */
+  /** Regions and, when given, the reference temperature. False when cancelled. */
   boolean heatDialog(final List<Region> all, final HeatMap h) {
     return Ui.edt(() -> {
       JPanel list = new JPanel(new GridLayout(0, 1, 0, 2));
@@ -10632,11 +10632,11 @@ public class SimKit extends StarMacro {
       }
       JScrollPane sp = new JScrollPane(list);
       sp.setPreferredSize(new java.awt.Dimension(420, Math.min(300, 30 + 26 * all.size())));
-      JTextField ref = new JTextField(Fmt.lit(h.tref), 8);
+      JTextField ref = new JTextField(8);
       JPanel south = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 6, 8));
       south.add(new JLabel("Reference temperature of fluid flows"));
       south.add(ref);
-      south.add(new JLabel("\u00b0C"));
+      south.add(new JLabel("\u00b0C (empty: coldest inlet)"));
       JPanel p = new JPanel(new BorderLayout(0, 6));
       p.add(new JLabel("Regions"), BorderLayout.NORTH);
       p.add(sp, BorderLayout.CENTER);
@@ -10647,12 +10647,13 @@ public class SimKit extends StarMacro {
         if (k != 0) return false;
         h.regions.clear();
         for (int i = 0; i < all.size(); i++) if (boxes.get(i).isSelected()) h.regions.add(all.get(i));
-        double t = Fmt.parse(ref.getText().replace(',', '.'));
-        if (!h.regions.isEmpty() && !Double.isNaN(t)) {
+        String given = ref.getText().trim();
+        double t = given.isEmpty() ? Double.NaN : Fmt.parse(given.replace(',', '.'));
+        if (!h.regions.isEmpty() && (given.isEmpty() || !Double.isNaN(t))) {
           h.tref = t;
           return true;
         }
-        JOptionPane.showMessageDialog(Ui.owner(), h.regions.isEmpty() ? "Select a region." : "Enter the reference temperature in \u00b0C.");
+        JOptionPane.showMessageDialog(Ui.owner(), h.regions.isEmpty() ? "Select a region." : "Enter the reference temperature in \u00b0C, or leave it empty.");
       }
     });
   }
@@ -10666,7 +10667,7 @@ public class SimKit extends StarMacro {
         VOL_AVG = "star.base.report.VolumeAverageReport", MIN = "star.base.report.MinReport", MAX = "star.base.report.MaxReport";
 
     final List<Region> regions = new ArrayList<>();
-    double tref = 20;
+    double tref = Double.NaN;   // reference temperature of the fluid flows [C]; NaN: coldest inlet of each circuit
 
     final List<Map<String, Object>> nodes = new ArrayList<>();
     final Map<String, Map<String, Object>> byId = new HashMap<>();
@@ -10675,13 +10676,11 @@ public class SimKit extends StarMacro {
 
     final Map<String, Object> reports = new HashMap<>();   // temporary reports by type and field
     final List<Object> fields = new ArrayList<>();         // temporary field functions
-    final Map<Object, Double> h0 = new HashMap<>();        // enthalpy at the reference temperature, by continuum
     final Map<String, Integer> nameCount = new HashMap<>();
     final Map<String, Object> extConv = new HashMap<>();   // h (T wall - T ambient) on the external side, by temperature field
     final Map<String, Double> read = new HashMap<>();      // values already read
     final Map<String, String[]> source = new HashMap<>();  // report and field names in STAR-CCM+, by type and field
-    final Map<Object, Calc> h0Calc = new HashMap<>();      // calculation of h0
-    final Map<Object, Boundary> h0From = new HashMap<>();  // boundary that gives h0
+    final Map<Region, Reference> references = new LinkedHashMap<>();   // by first region of the circuit
     final Map<Region, Region> enclosure = new HashMap<>(); // first region of the radiation enclosure of each fluid region
     final Map<String, Object[]> radiating = new LinkedHashMap<>();   // surfaces with radiation: index of the flow, radiation object, name
     final Map<String, Object> box = new LinkedHashMap<>(), place = new LinkedHashMap<>();   // position: limits of the regions, centres of the boundaries
@@ -10837,14 +10836,14 @@ public class SimKit extends StarMacro {
 
     /** Heat carried by a fluid through a boundary, relative to the reference temperature. */
     Calc fluid(Region r, Boundary b) {
-      Object c = continuum(r);
+      Reference z = references.get(first(r));
       Calc k = new Calc(null, "Q_tot - mdot*h_0").total(b).in("mdot", "Mass flow", "kg/s", MASS, null, b);
-      if (h0Calc.containsKey(c)) k.from("h_0", "Enthalpy at " + Fmt.lit(tref) + " \u00b0C", "J/kg", h0.get(c), h0Calc.get(c));
-      else k.given("h_0", "Enthalpy at 0 K", "J/kg", 0.0, "No inlet or outlet");
-      flowTemperature(k, "T", b).in("c_p", "Mean specific heat", "J/kg K", AVG, "SpecificHeat", b)
-          .given("T_ref", "Reference temperature", "\u00b0C", tref, "Set when the map was made");
-      if (b == h0From.get(c)) k.put("note", "h_0 is worked out on this boundary, so there is no second calculation.");
-      else if (h0From.containsKey(c)) k.check("mdot*c_p*(T - T_ref)", "From the mass flow and mean temperature", 0.05);
+      if (z == null) return flowTemperature(k.given("h_0", "Enthalpy at 0 K", "J/kg", 0.0, "No inlet or outlet"), "T", b);
+      k.from("h_0", "Enthalpy at " + Fmt.lit(Math.rint(100 * z.t) / 100) + " \u00b0C", "J/kg", z.h, z.calc);
+      z.temperature(z.heat(flowTemperature(k, "T", b), "c_p", "T", b));
+      if (isInterfaceBoundary(b)) k.info("mdot*c_p*(T - T_ref)", "Heat flow from the mean temperature", "W");   // T is not the one of the incoming side
+      else if (b != z.from) k.check("mdot*c_p*(T - T_ref)", "From the mass flow and mean temperature", 0.05);
+      if (b == z.from) k.put("note", Double.isNaN(tref) ? "The other fluid flows are counted from this one, so its heat is 0." : "h_0 is worked out on this boundary, so there is no second calculation.");
       return k;
     }
 
@@ -10886,6 +10885,18 @@ public class SimKit extends StarMacro {
       if (Math.abs(v) < 1e-9) return;
       k.put("s", v > 0 ? 1 : -1);
       flows.add(v > 0 ? new Object[] {a, b, type, v, k} : new Object[] {b, a, type, -v, k});
+    }
+
+    /** Heat "q" carried by a fluid out of a region. The flow of the reference inlet is kept with the value 0, to show its arrow. */
+    void stream(Region r, Boundary b, String to, double q, Calc k) {
+      Reference z = references.get(first(r));
+      double m = val0(MASS, null, b), v = z == null ? q : q - m * z.h;
+      if (m == 0 || Math.abs(v) > 1e-9 * Math.max(1, Math.abs(q))) {
+        flow(rid(r), to, "air", v, k);
+        return;
+      }
+      k.put("s", m > 0 ? 1 : -1);
+      flows.add(m > 0 ? new Object[] {rid(r), to, "air", 0.0, k} : new Object[] {to, rid(r), "air", 0.0, k});
     }
 
     String rid(Region r) { return "region/" + nm(r); }
@@ -11016,30 +11027,197 @@ public class SimKit extends StarMacro {
       }
     }
 
-    /** Enthalpy at the reference temperature for each continuum, from its flow boundary with the largest mass flow. A fluid
-     *  flow is then m (h - h0) = m cp (T - T reference), and the balance of a region does not depend on h0. */
+    /** Reference of the fluid flows of one circuit (fluid regions joined by a flow): a flow is m (h - h0), and the balance of a
+     *  region does not depend on h0. h0 is the enthalpy at the coldest inlet. For another temperature, the mean specific heat
+     *  between the two gives the difference. */
+    final class Reference {
+      final Boundary from;
+      final double t, h;        // [C], [J/kg]
+      final SpecificHeat cp;    // null when it does not depend on the temperature alone
+      final boolean constant;
+      final Calc calc;
+
+      Reference(Boundary b, double tb) {
+        from = b;
+        t = Double.isNaN(tref) ? tb : tref;
+        Object m = cpMethod(continuum(b.getRegion()));
+        constant = cls(m).startsWith("Constant");
+        cp = constant ? null : specificHeat(m, b, tb);
+        calc = new Calc(null, Double.isNaN(tref) ? "Q_r/mdot_r" : "Q_r/mdot_r - c_pr*(T_r - T_ref)").in("Q_r", "Total heat flow", "W", HTR, null, b)
+            .in("mdot_r", "Mass flow", "kg/s", MASS, null, b);
+        double h = val0(HTR, null, b) / val0(MASS, null, b);
+        if (!Double.isNaN(tref)) {
+          h -= number(heat(flowTemperature(calc, "T_r", b), "c_pr", "T_r", b), "c_pr") * (tb - tref);
+          if (cp == null && !constant) notes.add(nm(continuum(b.getRegion())) + ": the specific heat is taken as constant between " + title(b) + " and the reference temperature.");
+        }
+        this.h = h;
+        temperature(calc);
+      }
+
+      double number(Calc k, String sym) { return (Double) ((Map) k.v.get(sym)).get("v"); }
+
+      Calc temperature(Calc k) {
+        if (!Double.isNaN(tref)) return k.given("T_ref", "Reference temperature", "\u00b0C", tref, "Set when the map was made");
+        flowTemperature(k, "T_ref", from);
+        ((Map) k.v.get("T_ref")).put("n", "Reference temperature, " + title(from));
+        return k;
+      }
+
+      /** Mean specific heat between the reference temperature and that of a boundary, the input "tSym" of the calculation. */
+      Calc heat(Calc k, String sym, String tSym, Boundary b) {
+        double x = number(k, tSym);
+        if (cp != null && Math.abs(x - t) > 1e-3) {
+          double i = cp.integral(t + 273.15, x + 273.15);
+          Calc c = new Calc((tSym.equals("T") ? "intT" : "intTr") + "(c_p)/(" + tSym + " - T_ref)", "I_cp/(" + tSym + " - T_ref)")
+              .given("I_cp", "Integral of the specific heat", "J/kg", i, cp.text);
+          c.v.put(tSym, k.v.get(tSym));
+          return k.from(sym, "Mean specific heat between the two temperatures", "J/kg K", i / (x - t), temperature(c));
+        }
+        Double here = val(AVG, "SpecificHeat", b), ref = val(AVG, "SpecificHeat", from);
+        if (constant || cp != null || b == from || !Double.isNaN(tref) || here == null || ref == null) {
+          return k.in(sym, "Mean specific heat", "J/kg K", AVG, "SpecificHeat", b);
+        }
+        return k.from(sym, "Mean specific heat", "J/kg K", (here + ref) / 2, new Calc(null, "(c_p1 + c_p2)/2")
+            .in("c_p1", "Specific heat on this boundary", "J/kg K", AVG, "SpecificHeat", b).in("c_p2", "Specific heat at the reference temperature", "J/kg K", AVG, "SpecificHeat", from));
+      }
+    }
+
     void reference() {
-      Map<Object, Double> most = new HashMap<>();
+      Map<Region, List<Boundary>> open = new LinkedHashMap<>();
       for (Region r : regions) {
         if (isSolid(r)) continue;
-        Object c = continuum(r);
         for (Boundary b : r.getBoundaryManager().getBoundaries()) {
-          double m = val0(MASS, null, b);
-          if (Math.abs(m) <= most.getOrDefault(c, 1e-12)) continue;
-          Double q = val(HTR, null, b), t = flowTemperature(b), cp = val(AVG, "SpecificHeat", b);
-          if (q == null || t == null || cp == null) continue;
-          most.put(c, Math.abs(m));
-          h0.put(c, q / m - cp * (celsius(t) - tref));
-          h0Calc.put(c, flowTemperature(new Calc(null, "Q_r/mdot_r - c_pr*(T_r - T_ref)").in("Q_r", "Total heat flow", "W", HTR, null, b)
-              .in("mdot_r", "Mass flow", "kg/s", MASS, null, b).in("c_pr", "Mean specific heat", "J/kg K", AVG, "SpecificHeat", b), "T_r", b)
-              .given("T_ref", "Reference temperature", "\u00b0C", tref, "Set when the map was made"));
-          h0From.put(c, b);
+          if (val0(MASS, null, b) != 0 && val(HTR, null, b) != null && flowTemperature(b) != null && val(AVG, "SpecificHeat", b) != null) {
+            open.computeIfAbsent(first(r), x -> new ArrayList<>()).add(b);
+          }
         }
+        Object c = continuum(r);
         for (Object m : Reflect.items(Reflect.tryCall(Reflect.tryCall(c, "getModelManager"), "getObjects"))) {
           if (cls(m).matches(".*(MultiComponent|Combustion|Reacting|Flamelet|EddyBreakUp).*") && !notes.toString().contains(nm(c) + ":")) {
             notes.add(nm(c) + ": fluid flows include the heat of formation, so compare them only where the composition is the same.");
           }
         }
+      }
+      Set<Boundary> inner = new HashSet<>();   // both sides in the map
+      for (Object i : sim.getInterfaceManager().getObjects()) {
+        Object a = Reflect.tryCall(i, "getBoundary0"), b = Reflect.tryCall(i, "getBoundary1");
+        if (a instanceof Boundary && b instanceof Boundary && regions.contains(((Boundary) a).getRegion()) && regions.contains(((Boundary) b).getRegion())) {
+          inner.add((Boundary) a);
+          inner.add((Boundary) b);
+        }
+      }
+      for (Map.Entry<Region, List<Boundary>> e : open.entrySet()) {
+        double most = 0;
+        for (Boundary b : e.getValue()) most = Math.max(most, Math.abs(val0(MASS, null, b)));
+        Boundary from = null;
+        for (int pass = 0; pass < 2 && from == null; pass++) {   // without an inlet, any boundary with a flow
+          for (Boundary b : e.getValue()) {
+            double m = val0(MASS, null, b);
+            if (Math.abs(m) < 1e-3 * most || pass == 0 && (m > 0 || inner.contains(b))) continue;
+            if (from == null || flowTemperature(b) < flowTemperature(from)) from = b;
+          }
+        }
+        references.put(e.getKey(), new Reference(from, celsius(flowTemperature(from))));
+      }
+    }
+
+    /** Method of the specific heat in the material of a continuum; null for a mixture. */
+    Object cpMethod(Object continuum) {
+      for (Object m : Reflect.items(Reflect.tryCall(Reflect.tryCall(continuum, "getModelManager"), "getObjects"))) {
+        for (Object p : Reflect.items(Reflect.tryCall(Reflect.tryCall(Reflect.tryCall(m, "getMaterial"), "getMaterialProperties"), "getObjects"))) {
+          if (cls(p).equals("SpecificHeatProperty")) return Reflect.tryCall(p, "getMethod");
+        }
+      }
+      return null;
+    }
+
+    /** Specific heat as a polynomial or a table of the temperature; null for another method, or when it does not give the value of
+     *  STAR-CCM+ on the boundary "b". */
+    SpecificHeat specificHeat(Object method, Boundary b, double tb) {
+      SpecificHeat c = null;
+      try {
+        if (Reflect.has(method, "getPolynomial")) c = new SpecificHeat(Reflect.invoke(method, "getPolynomial"));
+        else if (Reflect.has(method, "getInterpolationTable")) c = new SpecificHeat(Reflect.invoke(method, "getInterpolationTable"), (Table) Reflect.invoke(method, "getTable"));
+        else return null;
+        double own = c.at(tb + 273.15), star = val(AVG, "SpecificHeat", b);
+        if (Math.abs(own - star) <= 0.02 * star) return c;
+        log.line("  specific heat of " + nm(continuum(b.getRegion())) + " on " + path(b) + ": " + Fmt.num(own) + " from the material, " + Fmt.num(star) + " in STAR-CCM+");
+      } catch (Throwable t) { log.na("specific heat of " + nm(continuum(b.getRegion())), t); }
+      return null;
+    }
+
+    /** Specific heat [J/kg K] by temperature interval [K]: sum of a T^e. It is constant outside the intervals, as in STAR-CCM+. */
+    final class SpecificHeat {
+      final List<double[]> limits = new ArrayList<>(), a = new ArrayList<>(), e = new ArrayList<>();
+      final String text;
+
+      SpecificHeat(Object p) throws Exception {
+        List<?> range = (List<?>) Reflect.invoke(p, "getIntervalRanges"), n = (List<?>) Reflect.invoke(p, "getNumberOfCoefficients"),
+            c = (List<?>) Reflect.invoke(p, "getCoefficients"), x = (List<?>) Reflect.invoke(p, "getExponents");
+        StringBuilder s = new StringBuilder("Polynomial of the material, T in K: ");
+        for (int i = 0, k = 0; i < n.size(); i++) {
+          double[] ai = new double[((Number) n.get(i)).intValue()], ei = new double[ai.length];
+          for (int j = 0; j < ai.length; j++, k++) {
+            ai[j] = ((Number) c.get(k)).doubleValue();
+            ei[j] = x.size() == c.size() ? ((Number) x.get(k)).doubleValue() : j;
+            if (ai[j] != 0) s.append(j == 0 ? ai[j] < 0 ? "\u2212" : "" : ai[j] < 0 ? " \u2212 " : " + ").append(Fmt.lit(Math.abs(ai[j]))).append(power(ei[j]));
+          }
+          double[] l = {((Number) range.get(i)).doubleValue(), ((Number) range.get(i + 1)).doubleValue()};
+          s.append(" from ").append(Fmt.lit(l[0])).append(" to ").append(Fmt.lit(l[1])).append(" K").append(i + 1 < n.size() ? "; " : "");
+          limits.add(l);
+          a.add(ai);
+          e.add(ei);
+        }
+        text = s.toString();
+      }
+
+      /** Table with a linear variation between two temperatures. */
+      SpecificHeat(Object o, Table table) throws Exception {
+        List<String> names = new ArrayList<>(table.getDataSets());
+        int x = names.indexOf(Reflect.invoke(o, "getT")), y = names.indexOf(Reflect.invoke(o, "getData"));
+        TreeMap<Double, Double> v = new TreeMap<>();
+        for (int i = 0; i < table.getRowCount(); i++) v.put(Fmt.parse(String.valueOf(table.getValueAt(i, x))), Fmt.parse(String.valueOf(table.getValueAt(i, y))));
+        Map.Entry<Double, Double> p = null;
+        for (Map.Entry<Double, Double> q : v.entrySet()) {
+          if (p != null) {
+            double slope = (q.getValue() - p.getValue()) / (q.getKey() - p.getKey());
+            limits.add(new double[] {p.getKey(), q.getKey()});
+            a.add(new double[] {p.getValue() - slope * p.getKey(), slope});
+            e.add(new double[] {0, 1});
+          }
+          p = q;
+        }
+        text = "Table " + nm(table) + " of the material: " + v.size() + " temperatures from " + Fmt.lit(v.firstKey()) + " to " + Fmt.lit(v.lastKey()) + " K, linear in between";
+      }
+
+      String power(double x) {
+        if (x == 0) return "";
+        if (x == 1) return " T";
+        return x > 0 && x < 10 && x == Math.rint(x) ? " T" + "\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079".charAt((int) x) : " T^" + Fmt.lit(x);
+      }
+
+      double at(double t) {
+        t = Math.max(limits.get(0)[0], Math.min(limits.get(limits.size() - 1)[1], t));
+        int i = 0;
+        while (i < limits.size() - 1 && t > limits.get(i)[1]) i++;
+        double s = 0;
+        for (int j = 0; j < a.get(i).length; j++) s += a.get(i)[j] * Math.pow(t, e.get(i)[j]);
+        return s;
+      }
+
+      double integral(double from, double to) {
+        if (to < from) return -integral(to, from);
+        double low = limits.get(0)[0], high = limits.get(limits.size() - 1)[1];
+        double s = at(low) * Math.max(0, Math.min(to, low) - from) + at(high) * Math.max(0, to - Math.max(from, high));
+        for (int i = 0; i < limits.size(); i++) {
+          double x = Math.max(from, limits.get(i)[0]), y = Math.min(to, limits.get(i)[1]);
+          if (y <= x) continue;
+          for (int j = 0; j < a.get(i).length; j++) {
+            double n = e.get(i)[j] + 1;
+            s += a.get(i)[j] * (n == 0 ? Math.log(y / x) : (Math.pow(y, n) - Math.pow(x, n)) / n);
+          }
+        }
+        return s;
       }
     }
 
@@ -11068,13 +11246,17 @@ public class SimKit extends StarMacro {
       n.put("m", -m);
       n.put("opt", typeTitle(type) + (m > 0 && type.contains("Inlet") ? ", flow going out" : m < 0 && type.contains("Outlet") ? ", flow coming in" : ""));
       n.put("as", "flow");
-      flow(rid(r), bid(b), "air", q - m * h0.getOrDefault(continuum(r), 0.0), fluid(r, b));
+      stream(r, b, bid(b), q, fluid(r, b));
       if (rad != 0) radiates(r, b, bid(b), rad, radiation(b, false, null));
     }
 
     /** Wall: the thermal option gives the type of exchange on the outside. */
     void wall(Region r, Boundary b, double q, double rad) {
       String opt = option(b, "star.energy.WallThermalOption");
+      if (opt.equals("HEAT_FLUX") || opt.equals("HEAT_SOURCE")) {
+        heated(r, b, q, rad, opt);
+        return;
+      }
       boolean solid = isSolid(r), outside = opt.contains("CONVECTION") || opt.contains("RADIATION")
           || opt.equals("ADIABATIC") && outerRadiation(b) != 0;   // an adiabatic wall can still radiate on its external side
       Double t = celsius(val(AVG, "Temperature", b));
@@ -11096,19 +11278,53 @@ public class SimKit extends StarMacro {
         Map<String, Object> n = node(bid(b), "bc", title(b), words(opt, false), t);
         n.put("reg", rid(r));
         n.put("opt", words(opt, false));
-        flow(from, bid(b), "imp", q, new Calc(null, "Q_tot").total(b)
-            .in("Q_cond", "Heat conducted at the wall", "W", SUM, "BoundaryConductionHeatFlux", b).area(b)
-            .in("T_w", "Mean wall temperature", "\u00b0C", AVG, "Temperature", b)
-            .check("Q_cond", "From the conduction at the wall", 0.02).info("Q_tot/A", "Mean heat flux", "W/m\u00b2"));
+        imposed(b, q);
       }
+    }
+
+    /** Wall with a fixed heat flux or heat input: the wall is a heat source, or a heat sink, for what is on its two sides. */
+    void heated(Region r, Boundary b, double q, double rad, String opt) {
+      double outer = outerRadiation(b), gen = outer - q;
+      if (Math.abs(gen) < 1e-6) gen = 0;
+      if (gen == 0 && outer == 0 && rad == 0 && Math.abs(q) < 1e-6) return;
+      Map<String, Object> n = node(bid(b), "wall", title(b), opt.equals("HEAT_FLUX") ? "Heat flux" : "Heat input", celsius(val(AVG, "Temperature", b)));
+      n.put("reg", rid(r));
+      n.put("opt", words(opt, outer != 0));
+      boolean solid = isSolid(r);
+      Double cond = val(SUM, "BoundaryConductionHeatFlux", b);
+      if (gen != 0) {
+        Calc k = new Calc(null, outer == 0 ? "-Q_tot" : "-Q_tot - Q_ext").total(b);
+        if (outer != 0) k.in("Q_ext", "Radiation from the outside to the wall", "W", SUM, "ExternalBoundaryRadiationHeatFlux", b);
+        if (cond != null) {
+          k.in("Q_cond", "Heat conducted at the wall", "W", SUM, "BoundaryConductionHeatFlux", b);
+          if (rad != 0) k.in("Q_rad", "Net radiation at the wall", "W", SUM, "BoundaryRadiationHeatFlux", b);
+          k.check("-Q_cond" + (rad != 0 ? " - Q_rad" : "") + (outer != 0 ? " - Q_ext" : ""), "From the parts of the heat flow", 0.02);
+        }
+        n.put("gen", gen);
+        n.put("calc", k.area(b).info((outer == 0 ? "-Q_tot" : "(-Q_tot - Q_ext)") + "/A", "Mean heat flux", "W/m\u00b2"));
+      }
+      if (solid) imposed(b, q);
+      else {
+        flow(rid(r), bid(b), "conv", cond == null ? q - rad : cond, inner(r, b, cond != null, null));
+        if (rad != 0) radiates(r, b, bid(b), rad, radiation(b, true, null));
+      }
+      if (outer != 0) external(r, b, bid(b), outer, opt);
+    }
+
+    /** Heat between a solid and a wall with a fixed temperature, heat flux or heat input. */
+    void imposed(Boundary b, double q) {
+      flow(rid(b.getRegion()), bid(b), "imp", q, new Calc(null, "Q_tot").total(b)
+          .in("Q_cond", "Heat conducted at the wall", "W", SUM, "BoundaryConductionHeatFlux", b).area(b)
+          .in("T_w", "Mean wall temperature", "\u00b0C", AVG, "Temperature", b)
+          .check("Q_cond", "From the conduction at the wall", 0.02).info("Q_tot/A", "Mean heat flux", "W/m\u00b2"));
     }
 
     /** Thermal condition of a wall in plain words. */
     String words(String opt, boolean radiates) {
       switch (opt) {
         case "TEMPERATURE": return "Fixed temperature";
-        case "HEAT_FLUX": return "Fixed heat flux";
-        case "HEAT_SOURCE": return "Fixed heat input";
+        case "HEAT_FLUX": return "Fixed heat flux" + (radiates ? ", radiates to the surroundings" : "");
+        case "HEAT_SOURCE": return "Fixed heat input" + (radiates ? ", radiates to the surroundings" : "");
         case "ADIABATIC": return radiates ? "Insulated, radiates to the surroundings" : "Insulated";
         case "CONVECTION": case "CONVECTION_RADIATION": return radiates ? "Convection and radiation to the outside" : "Convection to the outside";
         case "RADIATION": return "Radiation to the surroundings";
@@ -11150,7 +11366,7 @@ public class SimKit extends StarMacro {
         Calc k = new Calc(radRead ? "-int(q_ext)" : null, radRead ? "-Q_ext" : "Q_tot - Q_conv").total(b);
         if (radRead) k.in("Q_ext", "Radiation from the outside to the wall", "W", SUM, "ExternalBoundaryRadiationHeatFlux", b);
         if (hasConv && convRead) k.in("Q_conv", "Heat lost by convection outside", "W", SUM, convField, b);
-        if (radRead && (convRead || !hasConv)) k.check(hasConv ? "Q_tot - Q_conv" : "Q_tot", hasConv ? "From the total, less convection" : "From the total", 0.02);
+        if (radRead && (hasConv ? convRead : !opt.startsWith("HEAT_"))) k.check(hasConv ? "Q_tot - Q_conv" : "Q_tot", hasConv ? "From the total, less convection" : "From the total", 0.02);
         flow(from, bid(b) + "/surroundings", "rad", rad, k.area(b).in("T_w", "Mean wall temperature", "\u00b0C", AVG, "Temperature", b)
             .info(radRead ? "-Q_ext/A" : "(Q_tot - Q_conv)/A", "Mean heat flux", "W/m\u00b2"));
       }
@@ -11174,7 +11390,10 @@ public class SimKit extends StarMacro {
       if (!Reflect.has(i, "getBoundary0") || !Reflect.has(i, "getBoundary1")) return;
       Boundary[] b = {(Boundary) Reflect.invoke(i, "getBoundary0"), (Boundary) Reflect.invoke(i, "getBoundary1")};
       Region[] r = {b[0].getRegion(), b[1].getRegion()};
-      if (r[0] == r[1]) return;
+      String src = option(i, "star.energy.EnergyUserSurfaceSourceOption");
+      boolean inside = r[0] == r[1], fixed = option(i, "star.energy.ContactInterfaceThermalOption").equals("SPECIFIED_TEMPERATURE"),
+          source = fixed || !src.isEmpty() && !src.equals("NONE");
+      if (inside && !source && (open(i, r[0], r[1], b[0]) || val0(SUM, "BoundaryRadiationHeatFlux", b[0]) == 0 && val0(SUM, "BoundaryRadiationHeatFlux", b[1]) == 0)) return;
       boolean[] in = {regions.contains(r[0]), regions.contains(r[1])};
       if (!in[0] && !in[1]) return;
       Double[] q = new Double[2];
@@ -11189,28 +11408,38 @@ public class SimKit extends StarMacro {
         Map<String, Object> n = node(face, "bc", nm(i), "To " + nm(r[1 - k]), null);
         n.put("reg", rid(r[k]));
         n.put("opt", "Interface to a region left out of the map");
-        side(r[k], b[k], q[k], face, null);
+        if (open(i, r[0], r[1], b[0])) {
+          double m = val0(MASS, null, b[k]), rad = val0(SUM, "BoundaryRadiationHeatFlux", b[k]);
+          n.put("T", celsius(flowTemperature(b[k])));
+          n.put("m", -m);
+          n.put("as", "flow");
+          stream(r[k], b[k], face, q[k], fluid(r[k], b[k]));
+          if (rad != 0) radiates(r[k], b[k], face, rad, radiation(b[k], false, null));
+        } else side(r[k], b[k], q[k], face, null);
         return;
       }
       double gap = q[0] + q[1], most = Math.max(Math.abs(q[0]), Math.abs(q[1]));
-      String src = option(i, "star.energy.EnergyUserSurfaceSourceOption");
-      boolean source = !src.isEmpty() && !src.equals("NONE"), bothSolid = isSolid(r[0]) && isSolid(r[1]), bothFluid = !isSolid(r[0]) && !isSolid(r[1]);
-      double m = bothFluid ? val0(MASS, null, b[0]) : 0;
+      boolean bothSolid = isSolid(r[0]) && isSolid(r[1]), bothFluid = !isSolid(r[0]) && !isSolid(r[1]);
       boolean open = open(i, r[0], r[1], b[0]);
       if (!source && !open && Math.abs(gap) > 0.02 * most && most > 1e-6) {
         notes.add(String.format(Locale.ROOT, "%s: %.4g W on one side and %.4g W on the other. The case may not be converged.", nm(i), q[0], q[1]));
       }
       if (open) {
-        flow(rid(r[0]), rid(r[1]), "air", q[0] - m * h0.getOrDefault(continuum(r[0]), 0.0),
+        stream(r[0], b[0], rid(r[1]), q[0],
             fluid(r[0], b[0]).in("Q_2", "Total heat flow on the side of " + nm(r[1]), "W", HTR, null, b[1]).in("mdot_2", "Mass flow on the side of " + nm(r[1]), "kg/s", MASS, null, b[1])
                 .check("-(Q_2 - mdot_2*h_0)", "From the other side of the interface", 0.02));
       } else if (source || bothFluid) {
-        Map<String, Object> n = node(face, "wall", nm(i), source ? "Heated interface" : "Wall", celsius(val(AVG, "Temperature", b[0])));
-        n.put("opt", source ? "Interface with a heat source" : "Interface");
+        Map<String, Object> n = node(face, "wall", nm(i), source ? "Interface" : "Wall", celsius(val(AVG, "Temperature", b[0])));
+        n.put("opt", fixed ? "Interface with a fixed temperature" : source ? "Interface with a heat source" : "Interface");
+        if (inside) n.put("reg", rid(r[0]));
         if (source) {
-          n.put("gen", -gap);
-          n.put("calc", new Calc(null, "-(Q_1 + Q_2)").in("Q_1", "Total heat flow on the side of " + nm(r[0]), "W", HTR, null, b[0])
-              .in("Q_2", "Total heat flow on the side of " + nm(r[1]), "W", HTR, null, b[1]));
+          double[] outer = {0, 0};   // with a fixed temperature the totals do not have the external radiation
+          if (fixed) for (int k = 0; k < 2; k++) if (!isSolid(r[k])) outer[k] = outerRadiation(b[k]);
+          n.put("gen", outer[0] + outer[1] - gap);
+          Calc c = new Calc(null, "-(Q_1 + Q_2)" + (outer[0] != 0 ? " - Q_ext1" : "") + (outer[1] != 0 ? " - Q_ext2" : ""));
+          for (int k = 0; k < 2; k++) c.in("Q_" + (k + 1), "Total heat flow on the side of " + nm(r[k]), "W", HTR, null, b[k]);
+          for (int k = 0; k < 2; k++) if (outer[k] != 0) c.in("Q_ext" + (k + 1), "Radiation from the outside on the side of " + nm(r[k]), "W", SUM, "ExternalBoundaryRadiationHeatFlux", b[k]);
+          n.put("calc", c);
         }
         for (int k = 0; k < 2; k++) side(r[k], b[k], q[k], face, null);
       } else if (bothSolid) {
@@ -11442,7 +11671,17 @@ public class SimKit extends StarMacro {
       d.put("sub", (unsteady ? "Time " + Fmt.num(physicalTime()) + " s, iteration " : "Iteration ") + currentIteration() + ", " + Fmt.iso());
       d.put("file", base);
       d.put("project", c.caseDir.getFileName().toString());
-      d.put("tref", tref);
+      List<Object> refs = new ArrayList<>();
+      for (Map.Entry<Region, Reference> x : references.entrySet()) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        List<String> in = new ArrayList<>();
+        for (Region r : regions) if (!isSolid(r) && first(r) == x.getKey()) in.add(rid(r));
+        m.put("r", in);
+        m.put("T", x.getValue().t);
+        if (Double.isNaN(tref)) m.put("from", title(x.getValue().from));
+        refs.add(m);
+      }
+      d.put("refs", refs);
       d.put("transient", unsteady);
       d.put("notes", notes);
       d.put("nodes", nodes);

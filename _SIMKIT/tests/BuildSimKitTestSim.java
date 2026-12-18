@@ -383,6 +383,18 @@ public class BuildSimKitTestSim extends StarMacro {
       R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.flow.MassFlowRateProfile")), "setValue", 0.004);
       R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.energy.TotalTemperatureProfile")), "setValue", 298.15);
     });
+    step("heat: second inlet 0.002 kg/s at 100 C", () -> {
+      Object in = heatBoundary(reg, "F_exit", "ymax");
+      R.call(in, "setBoundaryType", R.call(R.call(sim, "get", R.cls("star.common.ConditionTypeManager")), "get", R.cls("star.common.MassFlowBoundary")));
+      R.call(in, "setPresentationName", "IN_hot");
+      R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.flow.MassFlowRateProfile")), "setValue", 0.002);
+      R.call(R.call(R.call(in, "getValues"), "get", R.cls("star.energy.TotalTemperatureProfile")), "setValue", 373.15);
+    });
+    step("heat: specific heat of the air as a polynomial", () -> {
+      Object gas = R.call(R.call(R.call(cont.get("PH_AIR"), "getModelManager"), "getModel", R.cls("star.material.SingleComponentGasModel")), "getMaterial");
+      R.call(R.call(R.call(gas, "getMaterialProperties"), "getMaterialProperty", R.cls("star.energy.SpecificHeatProperty")), "setMethod",
+          R.cls("star.energy.PolynomialSpecificHeat"));
+    });
     step("heat: source 100 W in S_plate", () -> {
       Object r = reg.get("S_plate");
       R.call(R.call(R.call(r, "getConditions"), "get", R.cls("star.energy.EnergyUserVolumeSourceOption")), "setSelected",
@@ -407,6 +419,13 @@ public class BuildSimKitTestSim extends StarMacro {
         R.call(R.call(v, "get", R.cls("star.energy.AmbientTemperatureProfile")), "setValue", 263.15);
       }
     });
+    step("heat: sources on walls and interfaces", () -> {
+      heatSource(heatBoundary(reg, "F_air", "ymin"), "star.energy.WallThermalOption", "HEAT_SOURCE", 5);      // W
+      heatSource(heatBoundary(reg, "S_lid", "ymax"), "star.energy.WallThermalOption", "HEAT_FLUX", -300);     // W/m2, 1.2 W taken out
+      for (Object i : (Collection<?>) R.call(R.call(sim, "getInterfaceManager"), "getObjects")) {
+        if (String.valueOf(R.call(i, "getPresentationName")).startsWith("IF_base")) heatSource(i, "star.energy.EnergyUserSurfaceSourceOption", "HEAT_SOURCE", 8);
+      }
+    });
     step("heat: under-relaxation of the solids 0.9999", () -> {
       Object es = R.call(R.call(sim, "getSolverManager"), "getSolver", R.cls("star.segregatedenergy.SegregatedEnergySolver"));
       R.call(R.call(es, "getSolidUrfQuantity"), "setValue", 0.9999);
@@ -425,6 +444,11 @@ public class BuildSimKitTestSim extends StarMacro {
       sim.saveState(outPath);
     });
     say(String.format("SUMMARY: %d steps OK, %d failed -> %s", nOk, nFail, outPath));
+  }
+
+  static void heatSource(Object o, String option, String type, double value) throws Exception {
+    R.call(R.call(R.call(o, "getConditions"), "get", R.cls(option)), "setSelected", R.enumConst(option + "$Type", type));
+    R.call(R.call(R.call(o, "getValues"), "get", R.cls(type.equals("HEAT_FLUX") ? "star.energy.HeatFluxProfile" : "star.energy.HeatSourceProfile")), "setValue", value);
   }
 
   static Object heatBoundary(Map<String, Object> reg, String region, String name) throws Exception {
